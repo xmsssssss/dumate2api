@@ -326,6 +326,7 @@ start-dev.bat
 | `DUMATE_ADMIN_GATEWAY_PORT` | `18081` | 管理端转发到的内部模型网关端口 |
 | `DUMATE_ADMIN_DATA` | `data` | 管理端数据目录 |
 | `DUMATE_DUMATE_SOURCE` | `web` | DuMate 凭证来源；`web` 只用网页凭证，`auto` 为桌面优先并回落网页 |
+| `DUMATE_UPSTREAM_PORT` | 自动发现 | `auto` 模式下可固定 DuMate 桌面后端端口；未设置时，发现结果缓存 30 秒 |
 | `DUMATE_QWENWORK_AUTOSTART` / `DUMATE_TRAEWORK_AUTOSTART` / `DUMATE_QODER_AUTOSTART` | `auto` | 设为 `off` 可关闭对应通道自动启动 |
 | `DUMATE_AUTO_CHECKIN_HOUR` / `DUMATE_AUTO_CHECKIN_MINUTE` | `9` / `17` | 每日自动签到时间，两个变量需同时设置 |
 | `DUMATE_CORS_ORIGINS` | 空 | 管理端 CORS 白名单；默认为 fail-closed |

@@ -1,6 +1,7 @@
 // src/admin/routes/accounts.js - 网页端账号管理（多账号签到 / 抽奖 / 积分）
 const crypto = require('crypto');
 const fs = require('fs');
+const http = require('http');
 const path = require('path');
 const accounts = require('../../accounts');
 const web = require('../../dumate-web');
@@ -20,6 +21,7 @@ const expiringSnap = require('../../expiring');
 // 余额变动流水（施工包 C）：签到与手动刷新查到的余额都在这里留痕
 const balanceHist = require('../../balance-hist');
 const { sendJSON } = require('../router');
+const { gatewayPort } = require('../data-plane-proxy');
 
 // 登录链接。百度 SSO 的登录页，登录后 cookie 落在 .baidu.com 域，
 // 正是调 console/dumate 接口需要的。
@@ -69,6 +71,47 @@ function withTimeout(promise, ms) {
     promise,
     new Promise((resolve) => setTimeout(() => resolve(null), ms)),
   ]);
+}
+
+function poolEntries(list) {
+  accountPool.reloadIfChanged();
+  return list.map((a) => ({
+    ...accountPool.status(a.id),
+    id: a.id,
+    name: accounts.displayName(a),
+    enabled: a.enabled,
+  }));
+}
+
+function poolCounts(entries) {
+  return {
+    accounts_total: entries.length,
+    accounts_ready: entries.filter((a) => a.enabled && a.state === 'healthy').length,
+    cooling: entries.filter((a) => a.cooling).length,
+  };
+}
+
+function readGatewayHealth(port) {
+  return new Promise((resolve) => {
+    const req = http.get({ host: '127.0.0.1', port, path: '/health', timeout: 3000 }, (res) => {
+      if (res.statusCode !== 200) {
+        res.resume();
+        return resolve(null);
+      }
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => { body += chunk; });
+      res.on('error', () => resolve(null));
+      res.on('end', () => {
+        try {
+          const health = JSON.parse(body);
+          resolve(health?.service === 'dumate2api' && health.status === 'ok' ? health : null);
+        } catch (e) { resolve(null); }
+      });
+    });
+    req.on('error', () => resolve(null));
+    req.on('timeout', () => { req.destroy(); resolve(null); });
+  });
 }
 
 async function backfillNickname(account) {
@@ -1167,32 +1210,14 @@ const routes = [
     path: '/dashboard',
     handler: async ({ res }) => {
       const list = accounts.load().accounts;
-      const gatewayPort = parseInt(
-        process.env.DUMATE_ADMIN_GATEWAY_PORT || process.env.DUMATE2API_PORT || '18081',
-        10,
-      );
+      const port = gatewayPort(process.env.DUMATE_ADMIN_GATEWAY_PORT);
 
       // 先补昵称再算指标：下面各处（健康快照、即将过期明细）都要用显示名，
       // 补完这一轮后续全部拿到真实昵称。**只对启用且昵称为空的账号**打上游，
       // 失败走负缓存——见 backfillAll 的注释。
       await backfillAll(list);
 
-      // 网关的实时池状态（token 缓存、冷却）只在网关进程里，能读到就用，
-      // 读不到也不影响其余指标
-      const gw = await new Promise((resolve) => {
-        const req = require('http').request(
-          { host: '127.0.0.1', port: gatewayPort, path: '/health', method: 'GET', timeout: 3000 },
-          (r) => {
-            let d = '';
-            r.setEncoding('utf8');
-            r.on('data', (c) => { d += c; });
-            r.on('end', () => { try { resolve(JSON.parse(d)); } catch (e) { resolve(null); } });
-          },
-        );
-        req.on('error', () => resolve(null));
-        req.on('timeout', () => { req.destroy(); resolve(null); });
-        req.end();
-      });
+      const gw = await readGatewayHealth(port);
 
       // 每个账号的积分与订阅到期，用于健康快照。
       // 用缓存优先：仪表盘是高频页面，不必每次都为每个账号打一次上游。
@@ -1333,11 +1358,8 @@ const routes = [
         // 上游/池状态
         upstream: {
           gateway_online: !!gw,
-          gateway_port: gatewayPort,
-          accounts_total: gw ? gw.accounts_total : null,
-          accounts_ready: gw ? gw.accounts_ready : null,
-          cooling: gw ? (gw.accounts || []).filter((x) => x.cooling).length : null,
-          // 网关未启动时这些数字没有意义，如实标 null 而不是填 0
+          gateway_port: port,
+          ...(gw ? poolCounts(poolEntries(list)) : { accounts_total: null, accounts_ready: null, cooling: null }),
         },
         accounts: enriched,
       });
@@ -1436,27 +1458,15 @@ const routes = [
   {
     method: 'GET',
     path: '/pool',
-    handler: ({ res }) => {
-      // 账号池的运行态（token 缓存、成功/失败计数、冷却）只存在于网关进程内，
-      // 管理端是另一个进程读不到。这里返回「配置 + 最近一次探测结果」，
-      // 需要实时运行态就查网关的 /health。
-      //
-      // 惩罚态（冷却/熔断/禁用/余额快照）已随施工包 A 落盘到 pool-state.json,
-      // 管理端能直接读——先吸纳网关 5s 防抖内新写的内容再出视图。
-      const gatewayPort = parseInt(
-        process.env.DUMATE_ADMIN_GATEWAY_PORT || process.env.DUMATE2API_PORT || '18081',
-        10,
-      );
-      accountPool.reloadIfChanged();
+    handler: async ({ res }) => {
+      const port = gatewayPort(process.env.DUMATE_ADMIN_GATEWAY_PORT);
+      const health = await readGatewayHealth(port);
+      const all = accounts.load().accounts;
       const poolState = {
+        entries: poolEntries(all),
         counts: accountPool.counts(),
-        entries: accounts.load().accounts.map((a) => ({
-          id: a.id,
-          name: accounts.displayName(a),
-          ...accountPool.status(a.id),
-        })),
       };
-      const list = accounts.load().accounts.map((a) => ({
+      const list = all.map((a) => ({
         id: a.id,
         name: accounts.displayName(a),
         nickname: a.nickname || '',
@@ -1466,25 +1476,13 @@ const routes = [
         checkin_result: (a.checkin && a.checkin.last_result) || '',
       }));
 
-      // 顺带探一下网关是否在跑，界面据此提示先启动网关
-      const req = require('http').request(
-        { host: '127.0.0.1', port: gatewayPort, path: '/health', method: 'GET', timeout: 3000 },
-        (r) => {
-          let d = '';
-          r.setEncoding('utf8');
-          r.on('data', (c) => { d += c; });
-          r.on('end', () => {
-            let health = null;
-            try { health = JSON.parse(d); } catch (e) { health = null; }
-            sendJSON(res, 200, { gateway_port: gatewayPort, gateway_online: true, health, accounts: list, pool_state: poolState });
-          });
-        },
-      );
-      req.on('error', () => sendJSON(res, 200, {
-        gateway_port: gatewayPort, gateway_online: false, health: null, accounts: list, pool_state: poolState,
-      }));
-      req.on('timeout', () => { req.destroy(); });
-      req.end();
+      return sendJSON(res, 200, {
+        gateway_port: port,
+        gateway_online: !!health,
+        health: health ? { ...health, ...poolCounts(poolState.entries) } : null,
+        accounts: list,
+        pool_state: poolState,
+      });
     },
   },
   {

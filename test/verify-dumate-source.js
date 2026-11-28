@@ -6,13 +6,8 @@
 // 快近一倍，四条协议在网页链路上全部可用。桌面链路保留为
 // `DUMATE_DUMATE_SOURCE=auto`（别名 `desktop`）的显式退路。
 //
-// **另一个容易误判的点**（2026-10-14 实测）：客户端没装时，auto 模式的回落
-// 路径上**每个请求并不会跑探测链**。upstream-router 给 dumate 的 defaultPort 是
-// 8980 且 portOf() 保证返回有效数字，所以 target.port 恒有值，
-// forwardWithFallback 里 `!t.port` 那条分支（会调 ensureUpstream → discoverPort）
-// 走不到。真实路径是 startForward → 连一次本地 8980 →
-// ECONNREFUSED（回环，毫秒级）→ 回调里 tryWebFallback()。
-// 所以「给探测失败加静默窗口」是多余的——本测试在锁死这一点。
+// auto 模式会按需刷新发现结果；显式端口优先，不为该请求再探测。
+// 随机端口和 30 秒缓存边界见 test/unit/dumate-desktop-port.test.js。
 //
 // 全部离线：打桩 discovery（计数）与 fallback-web（伪响应），不碰网络。
 const path = require('path');
@@ -20,6 +15,7 @@ const http = require('http');
 const Module = require('module');
 const { EventEmitter } = require('events');
 const { spawnSync } = require('child_process');
+const { tmpDir } = require('./helpers/tmpdir');
 
 const ROOT = path.resolve(__dirname, '..');
 const PORT = 19079;
@@ -87,7 +83,7 @@ require.cache[fallbackPath].exports = {
 process.env.DUMATE2API_PORT = String(PORT);
 process.env.DUMATE2API_HOST = '127.0.0.1';
 process.env.DUMATE_AUTOSTART = 'off';
-process.env.DUMATE_ADMIN_DATA = path.join(ROOT, 'data');
+process.env.DUMATE_ADMIN_DATA = tmpDir('dumate-source');
 // 2026-11-01 起模型端点强制鉴权——测试用 env 密钥，post() 里带上
 //（/ping、/health 豁免，get() 不需要；子进程只看启动日志，也不需要）
 process.env.DUMATE2API_KEY = 'test-key-source';
@@ -242,7 +238,7 @@ function deadPort() {
       discoverPort: async () => { console.log('__PROBED__'); return null; },
     });
     process.env.DUMATE2API_PORT = '${port}';
-    process.env.DUMATE_ADMIN_DATA = path.join(ROOT, 'data');
+    process.env.DUMATE_ADMIN_DATA = ${JSON.stringify(tmpDir('dumate-source-child'))};
     require(path.join(ROOT, 'src/server.js'));
     setTimeout(() => process.exit(0), 4000);
   `;

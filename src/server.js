@@ -88,7 +88,8 @@ if (process.env.DUMATE_REQUIRE_KEY === '0') {
 let upstreamPort = null;
 let upstreamManaged = false;
 let qwenworkUp = null; // 千问办公通道端口；null = 本次启动未就绪
-let lastDiscoveryTime = 0;
+let lastDiscoveryTime = -Infinity;
+let upstreamDiscovery = null;
 const DISCOVERY_INTERVAL = 30000; // re-discover every 30s if port changes
 
 function log(...args) {
@@ -175,23 +176,31 @@ function makeSSEWriter(res) {
   };
 }
 
-async function ensureUpstream() {
-  const now = Date.now();
-  if (upstreamPort && now - lastDiscoveryTime < DISCOVERY_INTERVAL) {
-    return upstreamPort;
-  }
-  const port = await discoverPort();
-  if (port) {
-    if (port !== upstreamPort) {
-      log(`Discovered DuMate main-server on port ${port}`);
+function explicitUpstreamPort() {
+  const port = parseInt(process.env.DUMATE_UPSTREAM_PORT, 10);
+  return Number.isInteger(port) && port > 0 && port < 65536 ? port : null;
+}
+
+async function refreshDesktopPort() {
+  if (upstreamDiscovery) return upstreamDiscovery;
+  // Cache misses as well, so an unavailable desktop does not trigger a scan per request.
+  if (Date.now() - lastDiscoveryTime < DISCOVERY_INTERVAL) return upstreamPort;
+  upstreamDiscovery = (async () => {
+    let found = null;
+    try {
+      const port = await discoverPort();
+      if (port && (port === upstreamPort || await verifyPort(port))) found = port;
+      if (found && found !== upstreamPort) log(`Discovered DuMate main-server on port ${found}`);
+    } catch (e) {
+      log('DuMate desktop discovery failed:', e.message);
     }
-    upstreamPort = port;
-    lastDiscoveryTime = now;
-    return port;
-  }
-  // If we have a cached port, keep using it
-  if (upstreamPort) return upstreamPort;
-  throw new Error('DuMate main-server not found. Is DuMate running?');
+    upstreamPort = found;
+    upstreamManaged = found === require('./discovery').MANAGED_PORT && (process.env.DUMATE_AUTOSTART || 'auto') !== 'off';
+    lastDiscoveryTime = Date.now();
+    return found;
+  })();
+  try { return await upstreamDiscovery; }
+  finally { upstreamDiscovery = null; }
 }
 
 /**
@@ -753,7 +762,7 @@ function forwardToUpstream(portOrTarget, path, method, headers, body, callback) 
  * 4xx/5xx（凭证过期时后端以错误码回应）。一旦回调拿到响应开始写下游，
  * 就不再换链路——半截响应 + 换链路重来会让客户端收到两段拼接的内容。
  */
-function forwardWithFallback(portOrTarget, path, method, headers, body, clientReq, callback) {
+async function forwardWithFallback(portOrTarget, path, method, headers, body, clientReq, callback) {
   const t = (typeof portOrTarget === 'object' && portOrTarget !== null)
     ? portOrTarget : null;
   const isDumate = !t || t.id === 'dumate';
@@ -796,25 +805,13 @@ function forwardWithFallback(portOrTarget, path, method, headers, body, clientRe
     return null;
   }
 
-  // 端口解析也要纳入回落范围。桌面凭证失效时 dumate-main-server.exe 会拒绝
-  // 启动或直接退出，ensureUpstream() 于是抛错——这条分支让那种情况也能走到
-  // 回落，而不是在调用点先抛错。
-  //
-  // **注意：这条分支走不到。** 网页来源在上面已经直接返回；桌面来源
-  // （DUMATE_DUMATE_SOURCE=auto）下，upstream-router 给 dumate 的 defaultPort
-  // 是 8980 且 portOf() 保证返回有效数字，所以 t.port 恒有值。
-  // 真实的失败路径是下面的 startForward(t)：连一次本地 8980 →
-  // ECONNREFUSED（回环连接，毫秒级）→ 回调里 tryWebFallback()。
-  // 也就是说「客户端没装」**不会**给每个请求带来探测开销，不必给失败结果加
-  // 缓存——2026-10-14 实测确认（打桩 discovery 计数：客户端缺失时连发 5 个
-  // 请求，discoverPort 一次都没被调用）。真正的探测开销只在**启动时**那一次
-  // discoverPort（要跑 PowerShell 查询，实测约 3 秒），而它只在 auto 模式下跑。
-  if (isDumate && t && !t.port) {
-    ensureUpstream().then(
-      (port) => { t.port = port; startForward(t); },
-      () => { if (!tryWebFallback()) callback({ fakeResponse: true, statusCode: 502, headers: {}, write() {}, end() {} }); },
-    );
-    return null;
+  if (t && isDumate) {
+    const explicit = explicitUpstreamPort();
+    if (explicit) return startForward({ ...t, port: explicit });
+    // The router supplies a default even when the desktop actually listens on a random port.
+    const port = await refreshDesktopPort();
+    if (clientReq.socket.destroyed) return null;
+    return startForward({ ...t, port: port || 8980 });
   }
 
   return startForward(portOrTarget);
@@ -1843,7 +1840,7 @@ async function handleOpenAIChat(req, res) {
 
   const outBody = JSON.stringify(reqBody);
 
-  const upstreamReq = forwardWithFallback(target, '/chat/completions', 'POST', {}, outBody, req, (upstreamRes) => {
+  await forwardWithFallback(target, '/chat/completions', 'POST', {}, outBody, req, (upstreamRes) => {
     if (upstreamRes.fakeResponse) {
       logRequest(req, res, startedAt, info, 502, null, { error: 'upstream_unavailable' });
       return sendJSON(res, 502, { error: { message: 'DuMate upstream unavailable', type: 'api_error' } });
@@ -2068,7 +2065,7 @@ async function handleGoogleGenerateContent(req, res, isStream, pathModel) {
   // 同 handleOpenAIChat：云端只在被显式要求时回流 usage 帧。
   if (isStream) openaiReq.stream_options = { include_usage: true };
   const outBody = JSON.stringify(openaiReq);
-  forwardWithFallback(target, '/chat/completions', 'POST', {}, outBody, req, (upstreamRes) => {
+  await forwardWithFallback(target, '/chat/completions', 'POST', {}, outBody, req, (upstreamRes) => {
     if (upstreamRes.fakeResponse) {
       logRequest(req, res, startedAt, info, 502, null, { error: 'upstream_unavailable' });
       return sendJSON(res, 502, { error: { code: 502, message: 'DuMate upstream unavailable', status: 'UNAVAILABLE' } });
@@ -2206,7 +2203,7 @@ async function handleOpenAIResponses(req, res) {
   // 同 handleOpenAIChat：云端只在被显式要求时回流 usage 帧。
   if (isStream) openaiReq.stream_options = { include_usage: true };
   const outBody = JSON.stringify(openaiReq);
-  forwardWithFallback(target, '/chat/completions', 'POST', {}, outBody, req, (upstreamRes) => {
+  await forwardWithFallback(target, '/chat/completions', 'POST', {}, outBody, req, (upstreamRes) => {
     if (upstreamRes.fakeResponse) {
       logRequest(req, res, startedAt, info, 502, null, { error: 'upstream_unavailable' });
       return sendJSON(res, 502, { error: { message: 'DuMate upstream unavailable', type: 'api_error' } });
@@ -2334,7 +2331,7 @@ async function handleAnthropicMessages(req, res) {
   if (anthropicReq.stream) openaiReq.stream_options = { include_usage: true };
   const outBody = JSON.stringify(openaiReq);
 
-  forwardWithFallback(target, '/chat/completions', 'POST', {}, outBody, req, (upstreamRes) => {
+  await forwardWithFallback(target, '/chat/completions', 'POST', {}, outBody, req, (upstreamRes) => {
     if (upstreamRes.fakeResponse) {
       logRequest(req, res, startedAt, info, 502, null, { error: 'upstream_unavailable' });
       return sendJSON(res, 502, { type: 'error', error: { type: 'api_error', message: 'DuMate upstream unavailable' } });
@@ -2653,10 +2650,7 @@ const server = http.createServer(async (req, res) => {
 
   const url = req.url.split('?')[0];
 
-  // 兜住异步 handler 的拒绝。原来只包了同步 try/catch，而 handler 是 async：
-  // `await ensureUpstream()` 抛错时（例如网关先于 DuMate 启动——启动日志里
-  // 明确提示「Will retry on first request」就是这条路径）拒绝会绕过同步
-  // catch，既不写响应（客户端永久挂起），又变成 unhandledRejection 让进程退出。
+  // 兜住异步 handler 的拒绝，避免请求挂起或出现 unhandledRejection。
   const fail = (err) => {
     log('Error:', err.message);
     if (!res.headersSent) {
@@ -3039,28 +3033,9 @@ async function start() {
   }
   if (router.dumateSource() === 'web') {
     log('· 搭子凭证来源：网页池（默认，不探测桌面链路；设 DUMATE_DUMATE_SOURCE=auto 可启用桌面链路）');
-  } else {
-    try {
-      const port = await discoverPort();
-      if (port) {
-        const valid = await verifyPort(port);
-        if (valid) {
-          upstreamPort = port;
-          upstreamManaged = port === require('./discovery').MANAGED_PORT && (process.env.DUMATE_AUTOSTART || 'auto') !== 'off';
-          lastDiscoveryTime = Date.now();
-          log(`✓ DuMate main-server verified on port ${port}` + (upstreamManaged ? ' (headless, no DuMate GUI needed)' : ''));
-        } else {
-          log(`⚠ Found dumate-main-server on port ${port} but endpoint verification failed`);
-          upstreamPort = port; // still try to use it
-          lastDiscoveryTime = Date.now();
-        }
-      } else {
-        log('⚠ DuMate main-server not detected. Will retry on first request.');
-        log('  Make sure DuMate desktop app is running and logged in.');
-      }
-    } catch (e) {
-      log('⚠ Initial discovery failed:', e.message);
-    }
+  } else if (!await refreshDesktopPort()) {
+    log('⚠ DuMate main-server not detected. Will retry after the discovery cache expires.');
+    log('  Make sure DuMate desktop app is running and logged in.');
   }
   // 千问办公通道：进程内直连，**不需要拉起任何外部服务、也不需要客户端**。
   // 签名默认走本地算法（见 qwenwork/cosy-sign.js）；只有
