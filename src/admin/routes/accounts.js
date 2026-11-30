@@ -448,6 +448,18 @@ async function createBrowserAccount(cookie, wantName, auditSource, opts = {}) {
       last_login_ok_at: Date.now(),
       last_error: '',
     });
+    // 新账号静默检查一次新用户 7 天免费体验会员（非新号/已领/网络异常均不阻塞加号）
+    try {
+      const exp = await web.api.claimExperience(cookie, { agent: web.agentFor(null) });
+      if (exp && exp.ok && !exp.already) {
+        require('../../admin/auth').audit(
+          'admin',
+          'web_claim_experience',
+          accounts.displayName(created),
+          `auto reward=${exp.reward_points ?? ''}`,
+        );
+      }
+    } catch (e) { /* 静默忽略，用户仍可在卡片点「领体验会员」重试 */ }
   }
   require('../../admin/auth').audit(
     'admin',
@@ -1583,6 +1595,75 @@ const routes = [
       if (!acc) return sendJSON(res, 404, { error: '账号不存在' });
       const r = await webPool.probe(acc.id);
       return sendJSON(res, r.ok ? 200 : 502, r);
+    },
+  },
+  {
+    // 手动兑换好友邀请码（INVITED 任务）
+    method: 'POST',
+    path: '/:id/redeem-invite',
+    handler: async ({ res, params, body }) => {
+      const acc = accounts.getRaw(params[0]);
+      if (!acc) return sendJSON(res, 404, { error: '账号不存在' });
+      const code = String((body && (body.invitation_code ?? body.invitationCode ?? body.code)) || '').trim();
+      if (!code || code.length > 64) {
+        return sendJSON(res, 400, { ok: false, error: '邀请码格式无效' });
+      }
+      const agent = web.agentFor(acc);
+      const before = await records.pointsSnapshot(acc.cookie, acc);
+      const r = await web.api.redeemInvitationCode(acc.cookie, code, { agent });
+      if (!r.ok) {
+        return sendJSON(res, 502, { ok: false, error: r.error || '兑换失败', expired: !!r.expired });
+      }
+      const after = await records.pointsSnapshot(acc.cookie, acc);
+      const pd = records.pointsDelta(before, after);
+      require('../../admin/auth').audit(
+        'admin',
+        'web_redeem_invite',
+        accounts.displayName(acc),
+        `code=${code}${pd.delta != null ? ` delta=${pd.delta}` : ''}`,
+      );
+      return sendJSON(res, 200, {
+        ok: true,
+        code,
+        message: r.message || '兑换成功',
+        ...pd,
+        result: r.result,
+      });
+    },
+  },
+  {
+    // 领取新用户限时免费体验会员（plan_experience）
+    method: 'POST',
+    path: '/:id/claim-experience',
+    handler: async ({ res, params }) => {
+      const acc = accounts.getRaw(params[0]);
+      if (!acc) return sendJSON(res, 404, { error: '账号不存在' });
+      const agent = web.agentFor(acc);
+      const before = await records.pointsSnapshot(acc.cookie, acc);
+      const r = await web.api.claimExperience(acc.cookie, { agent });
+      if (!r.ok) {
+        if (r.ineligible) {
+          return sendJSON(res, 200, { ok: false, ineligible: true, error: r.error });
+        }
+        return sendJSON(res, 502, { ok: false, error: r.error || '领取失败', expired: !!r.expired });
+      }
+      const after = await records.pointsSnapshot(acc.cookie, acc);
+      const pd = records.pointsDelta(before, after);
+      if (!r.already) {
+        require('../../admin/auth').audit(
+          'admin',
+          'web_claim_experience',
+          accounts.displayName(acc),
+          `manual reward=${r.reward_points ?? ''}${pd.delta != null ? ` delta=${pd.delta}` : ''}`,
+        );
+      }
+      return sendJSON(res, 200, {
+        ok: true,
+        already: !!r.already,
+        reward_points: r.reward_points ?? null,
+        message: r.message || '已领取',
+        ...pd,
+      });
     },
   },
 ];

@@ -411,6 +411,101 @@ const api = {
     if (!res.ok) return { ok: false, error: errOf(res), expired: res.expired };
     return { ok: true, data: pick(res) };
   },
+
+  // ---- 兑换好友邀请码 ----
+  async redeemInvitationCode(cookie, invitationCode, eopts = {}) {
+    const code = String(invitationCode || '').trim();
+    if (!code) return { ok: false, error: '邀请码不能为空' };
+    const baiduidMatch = String(cookie || '').match(/(?:^|;\s*)BAIDUID=([^;]+)/);
+    const body = {
+      invitationCode: code,
+      timezone: 'Asia/Shanghai',
+      source: 'web',
+      redeemActivity: 'invite_bonus',
+      riskContext: {
+        app: 'universe',
+        js_env: 'h5',
+        ver: '',
+        ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        c: require('crypto').randomUUID(),
+        ...(baiduidMatch ? { baiduid: baiduidMatch[1] } : {}),
+      },
+    };
+    const res = await request(cookie, 'POST', '/api/dumate/invitation_code/redeem', body, eopts);
+    if (!res.ok) return { ok: false, error: errOf(res), expired: res.expired, status: res.status };
+    const biz = res.data || {};
+    if (biz.success === false || (typeof biz.code === 'number' && biz.code !== 0)) {
+      return { ok: false, code: biz.code, error: biz.message || biz.msg || `业务错误 ${biz.code}` };
+    }
+    return { ok: true, message: biz.message || '兑换成功', result: pick(res) };
+  },
+
+  // ---- 新用户免费体验会员（plan_experience）----
+  async activityInfo(cookie, activityId = 'plan_experience', eopts = {}) {
+    const res = await request(cookie, 'POST', '/api/dumate/activity/info', { activityId }, eopts);
+    if (!res.ok) return { ok: false, error: errOf(res), expired: res.expired };
+    const biz = res.data || {};
+    if (biz.success === false || (typeof biz.code === 'number' && biz.code !== 0)) {
+      return { ok: false, code: biz.code, error: biz.message || biz.msg || `业务错误 ${biz.code}` };
+    }
+    const r = pick(res) || {};
+    const nowSec = Math.floor(Date.now() / 1000);
+    const withinStart = !r.startAt || nowSec >= Number(r.startAt);
+    const withinEnd = !r.endAt || nowSec <= Number(r.endAt);
+    const eligible = !!(r.enabled && !r.userJoined && Number(r.rewardPoints || 0) > 0 && withinStart && withinEnd);
+    return {
+      ok: true,
+      enabled: !!r.enabled,
+      user_joined: !!r.userJoined,
+      reward_points: r.rewardPoints ?? null,
+      is_new_user: !!r.isNewUser,
+      is_pro_or_max: !!r.isProOrMax,
+      start_at: r.startAt ?? null,
+      end_at: r.endAt ?? null,
+      eligible,
+      raw: r,
+    };
+  },
+
+  async joinActivity(cookie, activityId = 'plan_experience', eopts = {}) {
+    const res = await request(cookie, 'POST', '/api/dumate/activity/join', { activityId }, eopts);
+    if (!res.ok) return { ok: false, error: errOf(res), expired: res.expired };
+    const biz = res.data || {};
+    if (biz.success === false || (typeof biz.code === 'number' && biz.code !== 0)) {
+      return { ok: false, code: biz.code, error: biz.message || biz.msg || `业务错误 ${biz.code}` };
+    }
+    return { ok: true, joined: true, result: pick(res) };
+  },
+
+  async claimExperience(cookie, eopts = {}) {
+    const info = await api.activityInfo(cookie, 'plan_experience', eopts);
+    if (!info.ok) return info;
+    if (info.user_joined) {
+      return {
+        ok: true,
+        already: true,
+        reward_points: info.reward_points,
+        message: '该账号已领取过新用户体验会员',
+      };
+    }
+    if (!info.eligible) {
+      return {
+        ok: false,
+        ineligible: true,
+        is_new_user: info.is_new_user,
+        error: '当前账号不符合新用户免费领体验会员条件或活动未开启',
+      };
+    }
+    const joined = await api.joinActivity(cookie, 'plan_experience', eopts);
+    if (!joined.ok) return joined;
+    return {
+      ok: true,
+      already: false,
+      reward_points: info.reward_points,
+      message: info.reward_points ? `已领取新用户体验会员（${info.reward_points} 积分）` : '已领取新用户体验会员',
+      result: joined.result,
+    };
+  },
 };
 
 module.exports = { BASE, request, pick, errOf, agentFor, splitPools, api };

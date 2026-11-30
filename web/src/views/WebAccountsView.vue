@@ -61,7 +61,9 @@
                   <a-tag v-if="!a.enabled" color="default" class="ml-1">已停用</a-tag>
                 </div>
                 <div class="text-xs text-slate-400 font-mono mt-1">
-                  BDUSS …{{ a.cookie_summary.bduss_tail }}
+                  {{ a.cookie_summary.bduss_tail
+                    ? `BDUSS …${a.cookie_summary.bduss_tail}`
+                    : `会话 …${a.cookie_summary.console_tail || '—'}` }}
                 </div>
               </div>
               <a-switch
@@ -106,6 +108,7 @@
             <div class="mt-3 flex flex-wrap gap-1">
               <a-button size="small" :loading="busy[a.id]" @click="refreshStatus(a)">刷新</a-button>
               <a-button size="small" :loading="busy[a.id]" @click="checkin(a)">签到</a-button>
+              <a-button size="small" :loading="busy[a.id]" @click="claimExperience(a)">领体验会员</a-button>
               <a-popconfirm
                 title="确定用掉一次抽奖机会？"
                 @confirm="draw(a)"
@@ -223,8 +226,17 @@
                 {{ t.done ? '✓' : '○' }}
               </span>
               <span class="ml-1">{{ t.title }}</span>
+              <a-button
+                v-if="!t.done && t.task_type === 'INVITED'"
+                type="link"
+                size="small"
+                class="ml-1 h-auto px-1 py-0 text-xs"
+                @click="openRedeemModal(record)"
+              >
+                去兑换（默认 M6Q4UTD）
+              </a-button>
               <a-tag
-                v-if="!t.done"
+                v-else-if="!t.done"
                 :color="canAuto(t) ? 'blue' : 'default'"
                 class="ml-1"
               >
@@ -704,6 +716,26 @@
         该代理只影响这个账号的出站请求（签到/查余额/模型调用），用于多账号出口 IP 隔离；
         配置非法会在保存时报错，绝不静默回退直连。
       </div>
+    </a-modal>
+
+    <!-- 兑换好友邀请码（INVITED 任务） -->
+    <a-modal
+      v-model:open="redeemOpen"
+      :title="`兑换好友邀请码 · ${redeemTarget?.name || ''}`"
+      :confirm-loading="redeemSaving"
+      ok-text="立即兑换"
+      @ok="submitRedeemInvite"
+    >
+      <a-form layout="vertical">
+        <a-form-item label="邀请码" required extra="默认填入 M6Q4UTD，也可手动替换为其他人的邀请码；每个账号仅可兑换一次。">
+          <a-input
+            v-model:value="redeemCode"
+            placeholder="输入好友邀请码"
+            @pressEnter="submitRedeemInvite"
+          />
+        </a-form-item>
+        <a-alert v-if="redeemError" type="error" show-icon :message="redeemError" />
+      </a-form>
     </a-modal>
 
     <!-- 会话浏览器：网页端只读查询（会话/项目/connector），与账号管理同源凭证 -->
@@ -1359,6 +1391,47 @@ const proxySaving = ref(false)
 const proxyTarget = ref<WebAccount | null>(null)
 const proxyForm = reactive({ proxy: '' })
 
+// ── 兑换好友邀请码 ──
+const DEFAULT_INVITE_CODE = 'M6Q4UTD'
+const redeemOpen = ref(false)
+const redeemSaving = ref(false)
+const redeemTarget = ref<any>(null)
+const redeemCode = ref(DEFAULT_INVITE_CODE)
+const redeemError = ref('')
+
+function openRedeemModal(record: any) {
+  redeemTarget.value = record
+  redeemCode.value = DEFAULT_INVITE_CODE
+  redeemError.value = ''
+  redeemOpen.value = true
+}
+
+async function submitRedeemInvite() {
+  if (!redeemTarget.value || redeemSaving.value) return
+  const code = redeemCode.value.trim()
+  if (!code) {
+    redeemError.value = '请输入邀请码'
+    return
+  }
+  redeemSaving.value = true
+  redeemError.value = ''
+  try {
+    const { data } = await client.post(`/web-accounts/${redeemTarget.value.account_id}/redeem-invite`, {
+      invitation_code: code,
+    })
+    const deltaMsg = typeof data?.delta === 'number' && data.delta > 0 ? `（+${data.delta} 积分）` : ''
+    message.success(`${data?.message || '兑换成功'}${deltaMsg}`)
+    redeemOpen.value = false
+    await load()
+  } catch (e: any) {
+    const msg = e?.response?.data?.error || e?.message || '兑换失败'
+    redeemError.value = msg
+    message.error(msg)
+  } finally {
+    redeemSaving.value = false
+  }
+}
+
 function openProxy(a: WebAccount) {
   proxyTarget.value = a
   proxyForm.proxy = a.proxy || ''
@@ -1475,6 +1548,24 @@ async function checkin(a: WebAccount) {
     if (data.ok) message.success(data.already ? `${a.name} 今日已签到` : `${a.name} 签到成功`)
     else message.error(`${a.name} 签到失败：${data.error}`)
     await load()
+  } finally {
+    busy[a.id] = false
+  }
+}
+
+async function claimExperience(a: WebAccount) {
+  busy[a.id] = true
+  try {
+    const { data } = await client.post(`/web-accounts/${a.id}/claim-experience`)
+    if (data.ok) {
+      const deltaMsg = typeof data.delta === 'number' && data.delta > 0 ? `（+${data.delta} 积分）` : ''
+      message.success(`${a.name} ${data.message || '体验会员已领取'}${deltaMsg}`)
+      await load()
+    } else {
+      message.warning(`${a.name}：${data.error || '不符合领取条件'}`)
+    }
+  } catch (e: any) {
+    message.error(e?.response?.data?.error || '领取失败')
   } finally {
     busy[a.id] = false
   }

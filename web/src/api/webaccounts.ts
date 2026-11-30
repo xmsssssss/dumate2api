@@ -1,8 +1,10 @@
 export interface CookieSummary {
   has_bduss: boolean
+  has_console?: boolean
   has_stoken: boolean
   has_ptoken: boolean
   bduss_tail: string
+  console_tail?: string
   baiduid: string
 }
 
