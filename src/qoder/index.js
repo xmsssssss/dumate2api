@@ -529,7 +529,9 @@ async function runOnce(account, payload, onChunk, opts, meter) {
   if (opts && typeof opts.onModel === 'function') {
     try { opts.onModel(modelKey); } catch (e) { /* 上报失败不影响请求 */ }
   }
-  const modelMeta = cachedModels.find((m) => m.key === modelKey);
+  // 活动模型不在动态清单里，兜底取补充元数据，保留 1M 上下文与思考档位
+  const modelMeta = cachedModels.find((m) => m.key === modelKey)
+    || require('./supplements').supplementMetaOf(modelKey);
   const ctxMax = process.env.DUMATE_QODER_CONTEXT === 'default' ? null : (modelMeta && modelMeta.maxInputTokens);
 
   // **VL 前置校验（P2-24）**：非视觉模型传图在本地 400，不放行到上游。
@@ -1166,8 +1168,9 @@ async function send(payload, onChunk, opts = {}) {
   // 只用国际（global）账号，'' = 不限。请求的模型名不编码区域，区域约束只能
   // 落在账号池选择上——不加过滤的话，intl key 的请求会被 FEFO/轮询派给国内
   // 账号，约束形同虚设。
-  const usable = accountsForRegion(authStore.findUsable(), opts.region);
-  if (!usable.length) throw noRegionAccountError(opts.region);
+  const regionWant = opts.region || require('./supplements').supplementRegionOf(model);
+  const usable = accountsForRegion(authStore.findUsable(), regionWant);
+  if (!usable.length) throw noRegionAccountError(regionWant);
   // 排队等待预算 + 共享 request_set_id（官方轮询协议，2026-10-30）。
   // 预算是**整次请求**的（所有账号共享）——runOnce 内的排队等待受它约束，
   // 耗尽后 throttle 错误按旧路交回（换号/429）。request_set_id 在多次尝试间
@@ -1391,7 +1394,7 @@ async function listModelEntries() {
       if (r.ok && r.models.length) {
         // 顺手告诉 model-info 上游下发的完整表（带倍率），界面据此标「上游下发」
         try { require('../model-info').setQoderModels(r.models); } catch (e) { /* 不影响返回 */ }
-        return r.models.map((m) => ({
+        return require('./supplements').mergeSupplementEntries(r.models.map((m) => ({
           // **id 用真实模型名**（GLM-5.3-Flash），不用内部代号（gfmodel）：
           // cc-switch 里填的是这个字段，代号根本分不清是哪个模型。
           // 两种写法都能被 resolveModelKey 解析，旧配置不受影响。
@@ -1401,13 +1404,13 @@ async function listModelEntries() {
           // 上游多数模型挂着 1M 档，声明 180K 会让长会话提前压缩。
           contextWindow: m.maxInputTokens || m.contextWindow || null,
           maxContextWindow: m.maxInputTokens || m.contextWindow || null,
-        }));
+        })));
       }
     }
   } catch (e) { /* 拿不到就用兜底 */ }
-  return constants.FALLBACK_MODELS.map((k) => ({
+  return require('./supplements').mergeSupplementEntries(constants.FALLBACK_MODELS.map((k) => ({
     id: `qoder/${k}`, name: k, contextWindow: null, maxContextWindow: null,
-  }));
+  })));
 }
 
 /** 账号的额度与签到（管理端用） */

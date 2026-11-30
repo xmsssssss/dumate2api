@@ -521,6 +521,11 @@ async function qoderRows({ region = '' } = {}) {
   // 两种形状都要接受：session.fetchModels 给的是归一化形状（rate/contextWindow），
   // 而 setQoderModels 可能收到原始上游形状（price_factor/max_input_tokens）。
   // 只认一种会让其中一条路径静默给出 null。
+  if (fromUpstream && list) {
+    const have = new Set(list.map((m) => m.key));
+    const extra = require('./qoder/supplements').supplementRows().filter((s) => !have.has(s.key));
+    if (extra.length) list = list.concat(extra);
+  }
   const items = fromUpstream && list
     ? list.map((m) => ({
       key: m.key,
@@ -554,6 +559,8 @@ async function qoderRows({ region = '' } = {}) {
       isFree: m.isFree === true || m.is_free === true,
       // 错峰优惠（上游 promotion，session.fetchModels 已归一化）
       promotion: m.promotion && typeof m.promotion === 'object' ? m.promotion : null,
+      supplement: m.supplement === true,
+      freeUntilText: typeof m.freeUntilText === 'string' ? m.freeUntilText : '',
     }))
     : constants.FALLBACK_MODELS.map((k) => ({
       key: k, name: k, rate: null, rateOriginal: null, ctx: null,
@@ -568,6 +575,7 @@ async function qoderRows({ region = '' } = {}) {
     channel: 'qoder',
     native: true,
     target: m.key,
+    catalogSource: m.supplement ? 'supplement' : (fromUpstream ? 'upstream' : 'snapshot'),
     // 倍率是相对值（price_factor），不是积分绝对值——与 TRAE 同理
     rate: typeof m.rate === 'number' ? m.rate : null,
     rateSource: typeof m.rate === 'number' ? 'upstream' : null,
@@ -600,6 +608,7 @@ async function qoderRows({ region = '' } = {}) {
       Array.isArray(m.tiers) && m.tiers.length > 1 ? `可选 ${m.tiers.map(fmtCtx).join(' / ')}` : '',
       (typeof m.rate === 'number' && m.rate <= 0.1) ? '低倍率，适合开发调试' : '',
       (m.offPeak && m.offPeak.window) ? `错峰 ${m.offPeak.window}${m.offPeak.discountFactor != null ? `（×${m.offPeak.discountFactor}）` : ''}` : '',
+      (m.supplement && m.freeUntilText) ? `官方活动模型，免费至 ${m.freeUntilText}` : '',
     ].filter(Boolean).join('；'),
   }));
 }

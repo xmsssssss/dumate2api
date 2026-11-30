@@ -122,7 +122,11 @@ const DEFAULT_MODEL = 'auto';
 /** 开发调试推荐的最低倍率模型（0.1） */
 const CHEAP_MODELS = ['qfmodel', 'qmodel', 'q37fmodel', 'dfmodel', 'gfmodel'];
 /** 模型别名：客户端可能传这些名字 */
-const MODEL_ALIASES = { 'qwen-max': 'qmodel_latest', 'qwen-plus': 'qmodel', 'qwen-flash': 'qfmodel' };
+// HungerG（活动模型，真实 key 为 hmodel）
+const MODEL_ALIASES = {
+  'qwen-max': 'qmodel_latest', 'qwen-plus': 'qmodel', 'qwen-flash': 'qfmodel',
+  HungerG: 'hmodel', hungerg: 'hmodel', 'hungerg-free': 'hmodel', hungerg_free: 'hmodel',
+};
 
 module.exports = {
   CHANNEL_ID,
