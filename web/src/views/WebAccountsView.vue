@@ -307,10 +307,110 @@
       v-model:open="addOpen"
       title="添加账号"
       :footer="null"
-      width="min(92vw, 680px)"
+      :width="addMode === 'remote' ? 'min(94vw, 880px)' : 'min(92vw, 680px)'"
       @cancel="cancelAddDialog"
     >
       <a-tabs v-model:activeKey="addMode">
+        <a-tab-pane key="remote" tab="远程浏览器（免下载）">
+          <a-alert type="info" show-icon class="mb-3">
+            <template #message>服务端启动真实浏览器窗口，在当前页面直接扫码或短信登录</template>
+            <template #description>
+              无需下载脚本或安装插件。点击启动后，管理端会拉起真实 Chromium 打开百度登录页并把画面实时传回这里，登录完成自动提取凭证并入库。
+            </template>
+          </a-alert>
+
+          <div v-if="!remoteSession || remoteSession.status === 'idle' || remoteSession.status === 'failed' || remoteSession.status === 'cancelled'">
+            <a-form layout="vertical">
+              <a-form-item label="备注名称（可选）">
+                <a-input v-model:value="form.name" placeholder="留空则用账号昵称" />
+              </a-form-item>
+            </a-form>
+            <a-alert
+              v-if="remoteSession && remoteSession.status === 'failed'"
+              type="error"
+              show-icon
+              class="mb-3"
+              :message="remoteSession.message || '远程浏览器登录失败'"
+            />
+            <a-alert
+              v-else-if="!remoteBrowserAvailable"
+              type="warning"
+              show-icon
+              class="mb-3"
+              message="当前服务端环境未检测到 Chromium，若启动失败请重建最新 Docker 镜像或使用「本机登录助手」"
+            />
+            <a-button type="primary" :loading="remoteStarting" @click="startRemoteBrowser">
+              启动远程浏览器登录
+            </a-button>
+          </div>
+
+          <div v-else>
+            <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <a-alert
+                class="flex-1"
+                :type="remoteSession.status === 'saved' ? 'success' : remoteSession.status === 'saving' ? 'info' : 'info'"
+                show-icon
+                :message="remoteSession.message || '请在下方窗口内完成百度登录'"
+              />
+              <a-space>
+                <a-tooltip title="后退">
+                  <a-button size="small" :disabled="remoteSession.status !== 'waiting'" @click="sendRemoteAction('back')">
+                    <template #icon><ArrowLeftOutlined /></template>
+                  </a-button>
+                </a-tooltip>
+                <a-tooltip title="刷新登录页">
+                  <a-button size="small" :disabled="remoteSession.status !== 'waiting'" @click="sendRemoteAction('reload')">
+                    <template #icon><ReloadOutlined /></template>
+                  </a-button>
+                </a-tooltip>
+                <a-button size="small" danger :disabled="remoteSession.status === 'saved'" @click="cancelRemoteBrowser">
+                  关闭窗口
+                </a-button>
+              </a-space>
+            </div>
+
+            <div
+              ref="remoteViewportEl"
+              tabindex="0"
+              class="relative w-full overflow-hidden rounded border border-slate-300 bg-slate-100 outline-none focus:border-blue-500"
+              :style="{ aspectRatio: `${remoteWidth} / ${remoteHeight}` }"
+              @mousedown="onRemoteMouse('mousePressed', $event)"
+              @mouseup="onRemoteMouse('mouseReleased', $event)"
+              @mousemove="onRemoteMouseMove($event)"
+              @wheel="onRemoteWheel($event)"
+              @keydown="onRemoteKey('keyDown', $event)"
+              @keyup="onRemoteKey('keyUp', $event)"
+              @compositionend="onRemoteCompositionEnd($event)"
+              @paste="onRemotePaste($event)"
+              @contextmenu.prevent
+            >
+              <img
+                v-if="remoteFrameUrl"
+                :src="remoteFrameUrl"
+                alt="远程登录窗口"
+                class="block h-full w-full select-none object-contain"
+                draggable="false"
+              />
+              <div v-else class="flex h-full w-full items-center justify-center text-sm text-slate-500">
+                正在加载百度登录页画面…
+              </div>
+            </div>
+
+            <div class="mt-2 flex items-center gap-2">
+              <a-input
+                v-model:value="remoteTextInput"
+                size="small"
+                placeholder="也可先点中页面输入框，再在这里输入或粘贴手机号/验证码后点发送"
+                :disabled="remoteSession.status !== 'waiting'"
+                @pressEnter="sendRemoteText"
+              />
+              <a-button size="small" type="primary" :disabled="remoteSession.status !== 'waiting' || !remoteTextInput" @click="sendRemoteText">
+                发送文本
+              </a-button>
+            </div>
+          </div>
+        </a-tab-pane>
+
         <a-tab-pane key="helper" tab="浏览器登录助手">
           <a-alert type="info" show-icon class="mb-3">
             <template #message>
@@ -405,7 +505,7 @@
               <a-textarea
                 v-model:value="form.cookie"
                 :rows="5"
-                placeholder="粘贴完整 Cookie，必须包含 BDUSS=..."
+                placeholder="从 F12「网络」请求标头复制完整 Cookie 值（勿用 document.cookie）"
               />
             </a-form-item>
             <a-form-item v-if="verifyResult">
@@ -613,10 +713,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import PageHeader from '@/components/PageHeader.vue'
 import { App } from 'ant-design-vue'
-import { CopyOutlined, DownloadOutlined, UploadOutlined } from '@ant-design/icons-vue'
+import { ArrowLeftOutlined, CopyOutlined, DownloadOutlined, ReloadOutlined, UploadOutlined } from '@ant-design/icons-vue'
 import client from '@/api/client'
 import { channelStore, isTraework, isQwenwork, isQoder, isWorkBuddy } from '@/stores/channel'
 import TraeworkAccounts from '@/components/traework/TraeworkAccounts.vue'
@@ -630,6 +730,7 @@ import type {
   PoolData,
   PoolAccount,
   BrowserLoginSession,
+  RemoteBrowserSession,
   LoginUrlInfo,
 } from '@/api/webaccounts'
 
@@ -682,12 +783,23 @@ const minuteOptions = [
 const verifyResult = ref<{ ok: boolean; nickname?: string; uid?: string; error?: string } | null>(null)
 
 const form = reactive({ name: '', cookie: '' })
-const addMode = ref<'helper' | 'manual' | 'desktop'>('helper')
+const addMode = ref<'remote' | 'helper' | 'manual' | 'desktop'>('remote')
 const helperDownloadUrl = ref('')
+const remoteBrowserAvailable = ref(true)
 const loginSession = ref<BrowserLoginSession | null>(null)
 const pairingCode = ref('')
 const adminOrigin = window.location.origin
 let pollTimer: any = null
+
+const remoteStarting = ref(false)
+const remoteSession = ref<RemoteBrowserSession | null>(null)
+const remoteFrameUrl = ref('')
+const remoteWidth = ref(1080)
+const remoteHeight = ref(700)
+const remoteTextInput = ref('')
+const remoteViewportEl = ref<HTMLElement | null>(null)
+let remoteEs: EventSource | null = null
+let lastMoveSentAt = 0
 
 const loginAlertType = computed(() => {
   const s = loginSession.value?.status
@@ -898,6 +1010,9 @@ async function loadLoginInfo() {
   loginUrl.value = info.url
   loginSteps.value = info.steps
   helperDownloadUrl.value = info.helper_download_url || ''
+  if (typeof info.remote_browser_available === 'boolean') {
+    remoteBrowserAvailable.value = info.remote_browser_available
+  }
 }
 
 function openAdd() {
@@ -906,6 +1021,10 @@ function openAdd() {
   verifyResult.value = null
   loginSession.value = null
   pairingCode.value = ''
+  stopRemoteStream()
+  remoteSession.value = null
+  remoteFrameUrl.value = ''
+  remoteTextInput.value = ''
   desktopImportResult.value = null
   clearDesktopUpload()
   addOpen.value = true
@@ -948,7 +1067,205 @@ function cancelAddDialog() {
     client.post('/web-accounts/login/cancel', sessionId ? { session_id: sessionId } : {})
       .catch(() => {})
   }
+  cancelRemoteBrowser()
 }
+
+function stopRemoteStream() {
+  if (remoteEs) {
+    remoteEs.close()
+    remoteEs = null
+  }
+}
+
+async function startRemoteBrowser() {
+  if (remoteStarting.value) return
+  remoteStarting.value = true
+  stopRemoteStream()
+  remoteFrameUrl.value = ''
+  try {
+    const { data } = await client.post('/web-accounts/login/remote/start', {
+      name: form.name,
+    })
+    const s = data as RemoteBrowserSession
+    remoteSession.value = s
+    if (s.width) remoteWidth.value = s.width
+    if (s.height) remoteHeight.value = s.height
+    const sid = s.session_id
+    if (!sid) throw new Error('未返回远程浏览器会话 ID')
+    const es = new EventSource(`/api/admin/web-accounts/login/remote/stream?session_id=${encodeURIComponent(sid)}`)
+    remoteEs = es
+    es.addEventListener('frame', (ev: MessageEvent) => {
+      try {
+        const payload = JSON.parse(ev.data)
+        if (payload.width) remoteWidth.value = payload.width
+        if (payload.height) remoteHeight.value = payload.height
+        if (payload.data) remoteFrameUrl.value = `data:image/jpeg;base64,${payload.data}`
+      } catch {
+        // ignore malformed frame
+      }
+    })
+    es.addEventListener('state', async (ev: MessageEvent) => {
+      try {
+        const st = JSON.parse(ev.data) as RemoteBrowserSession
+        remoteSession.value = st
+        if (st.status === 'saved') {
+          stopRemoteStream()
+          message.success(`已添加账号：${st.account?.name ?? ''}`)
+          await load()
+          setTimeout(() => { addOpen.value = false }, 1000)
+        } else if (st.status === 'failed' || st.status === 'cancelled') {
+          stopRemoteStream()
+          if (st.status === 'failed') message.error(st.message || '远程登录失败')
+        }
+      } catch {
+        // ignore
+      }
+    })
+    es.onerror = () => {
+      if (es.readyState === EventSource.CLOSED && remoteSession.value?.status === 'waiting') {
+        stopRemoteStream()
+        remoteSession.value = {
+          ...remoteSession.value,
+          status: 'failed',
+          message: '与远程浏览器画面连接已断开，请重试',
+        }
+      }
+    }
+  } catch (e: any) {
+    message.error(e?.response?.data?.error || e?.message || '启动远程浏览器失败')
+  } finally {
+    remoteStarting.value = false
+  }
+}
+
+async function cancelRemoteBrowser() {
+  const sid = remoteSession.value?.session_id
+  const active = remoteSession.value?.status === 'waiting' || remoteSession.value?.status === 'saving'
+  stopRemoteStream()
+  remoteFrameUrl.value = ''
+  if (sid && active) {
+    await client.post('/web-accounts/login/remote/cancel', { session_id: sid }).catch(() => {})
+  }
+  remoteSession.value = null
+}
+
+function remoteCoords(e: MouseEvent) {
+  const el = remoteViewportEl.value
+  if (!el) return { x: 0, y: 0 }
+  const rect = el.getBoundingClientRect()
+  if (!rect.width || !rect.height) return { x: 0, y: 0 }
+  const x = Math.max(0, Math.min(remoteWidth.value, ((e.clientX - rect.left) / rect.width) * remoteWidth.value))
+  const y = Math.max(0, Math.min(remoteHeight.value, ((e.clientY - rect.top) / rect.height) * remoteHeight.value))
+  return { x: Math.round(x), y: Math.round(y) }
+}
+
+function postRemoteEvent(event: Record<string, any>) {
+  const sid = remoteSession.value?.session_id
+  if (!sid || remoteSession.value?.status !== 'waiting') return
+  client.post('/web-accounts/login/remote/input', { session_id: sid, event }).catch(() => {})
+}
+
+function onRemoteMouse(type: 'mousePressed' | 'mouseReleased', e: MouseEvent) {
+  if (type === 'mousePressed') remoteViewportEl.value?.focus()
+  const { x, y } = remoteCoords(e)
+  const button = e.button === 2 ? 'right' : e.button === 1 ? 'middle' : 'left'
+  postRemoteEvent({ type, x, y, button, clickCount: 1 })
+  if (type === 'mousePressed' && button === 'left') {
+    const onWinUp = (upEv: MouseEvent) => {
+      window.removeEventListener('mouseup', onWinUp)
+      if (upEv.target && remoteViewportEl.value?.contains(upEv.target as Node)) return
+      const coords = remoteCoords(upEv)
+      postRemoteEvent({ type: 'mouseReleased', x: coords.x, y: coords.y, button: 'left', clickCount: 1 })
+    }
+    window.addEventListener('mouseup', onWinUp, { once: true })
+  }
+}
+
+function onRemoteMouseMove(e: MouseEvent) {
+  const now = Date.now()
+  const dragging = (e.buttons & 1) !== 0
+  if (now - lastMoveSentAt < (dragging ? 25 : 80)) return
+  lastMoveSentAt = now
+  const { x, y } = remoteCoords(e)
+  postRemoteEvent({ type: 'mouseMoved', x, y, button: dragging ? 'left' : 'none' })
+}
+
+function onRemoteWheel(e: WheelEvent) {
+  e.preventDefault()
+  const { x, y } = remoteCoords(e)
+  postRemoteEvent({ type: 'mouseWheel', x, y, deltaX: e.deltaX, deltaY: e.deltaY })
+}
+
+const SPECIAL_VK: Record<string, number> = {
+  Backspace: 8,
+  Tab: 9,
+  Enter: 13,
+  Escape: 27,
+  ArrowLeft: 37,
+  ArrowUp: 38,
+  ArrowRight: 39,
+  ArrowDown: 40,
+  Delete: 46,
+  Home: 36,
+  End: 35,
+}
+
+function onRemoteKey(type: 'keyDown' | 'keyUp', e: KeyboardEvent) {
+  if (e.isComposing) return
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+    e.preventDefault()
+    postRemoteEvent({
+      type,
+      key: 'a',
+      code: 'KeyA',
+      windowsVirtualKeyCode: 65,
+      modifiers: e.metaKey ? 4 : 2,
+    })
+    return
+  }
+  const vk = SPECIAL_VK[e.key]
+  if (vk) {
+    e.preventDefault()
+    postRemoteEvent({
+      type,
+      key: e.key,
+      code: e.code,
+      windowsVirtualKeyCode: vk,
+    })
+    return
+  }
+  if (type === 'keyDown' && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault()
+    postRemoteEvent({ type: 'text', text: e.key })
+  }
+}
+
+function onRemoteCompositionEnd(e: CompositionEvent) {
+  if (e.data) postRemoteEvent({ type: 'text', text: e.data })
+}
+
+function onRemotePaste(e: ClipboardEvent) {
+  const text = e.clipboardData?.getData('text') || ''
+  if (text) {
+    e.preventDefault()
+    postRemoteEvent({ type: 'text', text })
+  }
+}
+
+function sendRemoteText() {
+  if (!remoteTextInput.value) return
+  postRemoteEvent({ type: 'text', text: remoteTextInput.value })
+  remoteTextInput.value = ''
+}
+
+function sendRemoteAction(type: 'reload' | 'back') {
+  postRemoteEvent({ type })
+}
+
+onBeforeUnmount(() => {
+  stopPoll()
+  stopRemoteStream()
+})
 
 async function startBrowserLogin() {
   try {

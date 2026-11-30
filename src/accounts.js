@@ -64,12 +64,15 @@ function parseCookie(cookieStr) {
 function cookieSummary(cookieStr) {
   const c = parseCookie(cookieStr);
   const has = (k) => Object.prototype.hasOwnProperty.call(c, k) && c[k];
+  const consoleId = has('bce-long-term-sessionid') ? c['bce-long-term-sessionid'] : '';
   return {
     has_bduss: has('BDUSS'),
+    has_console: !!consoleId,
     has_stoken: has('STOKEN'),
     has_ptoken: has('PTOKEN'),
     // 用于界面上区分账号，不用于鉴权
     bduss_tail: has('BDUSS') ? c.BDUSS.slice(-6) : '',
+    console_tail: consoleId ? consoleId.slice(-6) : '',
     baiduid: c.BAIDUID || '',
   };
 }
@@ -174,16 +177,28 @@ function create(opts = {}) {
     const data = load();
     const cookie = normalizeCookie(opts.cookie);
     if (!cookie) throw new Error('cookie 不能为空');
+    const parsed = parseCookie(cookie);
     const sum = cookieSummary(cookie);
-    if (!sum.has_bduss) {
-      // BDUSS 是百度登录态的核心字段，没有它调任何接口都会 401。
-      // 与其存下来到调用时才失败，不如现在就说清缺什么。
-      throw new Error('cookie 里没有 BDUSS，请确认复制的是完整 Cookie（需包含 BDUSS）');
+    if (!sum.has_bduss && !sum.has_console) {
+      throw new Error(
+        'cookie 里缺少登录凭证（需包含 BDUSS 或 bce-long-term-sessionid）。'
+        + '注意 BDUSS 为 HttpOnly Cookie，不能用控制台 document.cookie 获取；'
+        + '请使用「浏览器登录助手」，或在 F12 网络请求标头复制完整 Cookie',
+      );
     }
 
-    // 同一个 BDUSS 重复添加没有意义，会变成两个账号各自签到——但签到本身
-    // 按账号去重，所以后果是列表里出现两条一样的记录，容易被误读成两个账号
-    const dup = data.accounts.find((a) => cookieSummary(a.cookie).bduss_tail === sum.bduss_tail);
+    // 同一个账号重复添加没有意义，会变成两个账号各自签到——列表里出现两条
+    // 一样的记录，容易被误读成两个账号。无 BDUSS 时按会话 ID 去重，避免空串误撞。
+    const dup = data.accounts.find((a) => {
+      const prevParsed = parseCookie(a.cookie);
+      if (sum.has_bduss && prevParsed.BDUSS) {
+        return prevParsed.BDUSS.slice(-6) === sum.bduss_tail;
+      }
+      if (!sum.has_bduss && !prevParsed.BDUSS && sum.has_console && prevParsed['bce-long-term-sessionid']) {
+        return prevParsed['bce-long-term-sessionid'] === parsed['bce-long-term-sessionid'];
+      }
+      return false;
+    });
     if (dup) throw new Error(`该账号已存在（${dup.name}）`);
 
     const id = data.accounts.reduce((m, a) => Math.max(m, a.id || 0), 0) + 1;
@@ -238,7 +253,9 @@ function update(id, patch = {}) {
     if (patch.cookie !== undefined) {
       const c = normalizeCookie(patch.cookie);
       const sum = cookieSummary(c);
-      if (!sum.has_bduss) throw new Error('cookie 里没有 BDUSS');
+      if (!sum.has_bduss && !sum.has_console) {
+        throw new Error('cookie 里缺少登录凭证（需包含 BDUSS 或 bce-long-term-sessionid）');
+      }
       a.cookie = c;
     }
     a.updated_at = Date.now();

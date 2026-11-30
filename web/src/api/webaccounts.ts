@@ -44,6 +44,7 @@ export interface LoginUrlInfo {
   recommended_mode: 'helper'
   helper_available?: boolean
   helper_download_url?: string
+  remote_browser_available?: boolean
 }
 
 export interface BrowserLoginSession {
@@ -56,6 +57,18 @@ export interface BrowserLoginSession {
   has_cookie?: boolean
   pairing_code?: string
   helper_download_url?: string
+  account?: WebAccount
+}
+
+export interface RemoteBrowserSession {
+  active?: boolean
+  mode: 'remote'
+  session_id?: string
+  status: 'idle' | 'waiting' | 'saving' | 'saved' | 'failed' | 'cancelled'
+  message?: string
+  width?: number
+  height?: number
+  expires_at?: number
   account?: WebAccount
 }
 

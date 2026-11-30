@@ -6,6 +6,7 @@ const path = require('path');
 const accounts = require('../../accounts');
 const web = require('../../dumate-web');
 const loginHelper = require('../../login-helper');
+const loginBrowser = require('../../login-browser');
 const authImport = require('../../auth-import');
 const { createZip } = require('../../zip-store');
 const { clientIP } = require('../iputil');
@@ -25,8 +26,8 @@ const { gatewayPort } = require('../data-plane-proxy');
 
 // 登录链接。百度 SSO 的登录页，登录后 cookie 落在 .baidu.com 域，
 // 正是调 console/dumate 接口需要的。
-const LOGIN_URL = 'https://login.bce.baidu.com/?redirect=' +
-  encodeURIComponent('https://www.dumate.cn/app');
+const LOGIN_URL = 'https://login.bce.baidu.com/?passport_phone=true&from=dumate&loginScene=dumate&redirect=' +
+  encodeURIComponent('https://console.bce.baidu.com/');
 
 // 逐账号的完整明细只放在内存里缓存：额度包常有上百个，写回
 // web-accounts.json 会让账号文件无谓膨胀，而它每次账号操作都要读写。
@@ -613,6 +614,93 @@ const routes = [
     },
   },
   {
+    method: 'POST',
+    path: '/login/remote/start',
+    handler: async ({ res, body }) => {
+      const name = (body && body.name) || '';
+      const r = await loginBrowser.startRemote({
+        name,
+        onCookie: (cookie, wantName) => createBrowserAccount(
+          cookie,
+          wantName,
+          'via remote browser window',
+          { requireUserInfo: true },
+        ),
+      });
+      if (!r.ok) {
+        return sendJSON(res, r.browser_available === false ? 503 : 409, r);
+      }
+      require('../../admin/auth').audit(
+        'admin',
+        'web_login_start',
+        '',
+        'via remote browser window',
+      );
+      return sendJSON(res, 200, r);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/login/remote/stream',
+    handler: ({ res, req }) => {
+      const params = new URL(req.url, 'http://localhost').searchParams;
+      const sessionId = params.get('session_id');
+      if (!sessionId) {
+        return sendJSON(res, 400, { error: '缺少 session_id' });
+      }
+      const snap = loginBrowser.remoteSnapshot(sessionId);
+      if (!snap) {
+        return sendJSON(res, 404, { error: '远程浏览器会话不存在或已结束' });
+      }
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-store',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+        ...(res._cors || {}),
+      });
+      const writeEvent = (event, data) => {
+        try {
+          res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        } catch (e) { /* 连接已断 */ }
+      };
+      const unsub = loginBrowser.subscribeRemote(sessionId, writeEvent);
+      const keepAlive = setInterval(() => {
+        try { res.write(': ping\n\n'); } catch (e) { clearInterval(keepAlive); }
+      }, 15000);
+      const cleanup = () => {
+        clearInterval(keepAlive);
+        if (unsub) unsub();
+      };
+      req.once('close', cleanup);
+      res.once('close', cleanup);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/login/remote/input',
+    handler: async ({ res, body }) => {
+      const sessionId = body && body.session_id;
+      if (!sessionId) return sendJSON(res, 400, { error: '缺少 session_id' });
+      const r = await loginBrowser.sendRemoteInput(sessionId, body && body.event);
+      return sendJSON(res, r.ok ? 200 : (r.status || 400), r);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/login/remote/cancel',
+    handler: ({ res, body }) => {
+      const sessionId = body && body.session_id;
+      const r = loginBrowser.cancelRemote(sessionId);
+      return sendJSON(res, 200, r || {
+        active: false,
+        mode: 'remote',
+        status: 'cancelled',
+        message: '已取消',
+      });
+    },
+  },
+  {
     // 手动粘贴入口（保留）：浏览器登录器不可用时（无 Edge/Chrome）的兜底
     method: 'GET',
     path: '/login-url',
@@ -620,15 +708,16 @@ const routes = [
       return sendJSON(res, 200, {
         url: loginHelper.LOGIN_URL,
         steps: [
-          '下载并解压本机登录助手',
-          '运行 start-login-helper.cmd，输入管理端地址和一次性配对码',
-          '在自动打开的 Chrome 或 Edge 中完成百度登录',
-          '本页会自动等待服务器验证并保存账号',
+          '点击上方链接打开百度登录页，使用「百度账号」完成登录（勿用云账号/子用户）',
+          '登录后确认进入 console.bce.baidu.com（或再打开一次 www.dumate.cn/app）',
+          '按 F12 打开开发者工具 → 切换到「网络 (Network)」并刷新页面',
+          '点击任意请求 → 在「请求标头 (Request Headers)」复制完整 Cookie 值（勿用控制台 document.cookie，会漏掉 HttpOnly 的 BDUSS）',
         ],
-        note: '助手只在本机读取 baidu.com 登录 Cookie，不保存百度密码，也不把凭证显示在管理页面',
+        note: '手动复制容易漏掉 HttpOnly Cookie，推荐优先使用左侧「浏览器登录助手」',
         recommended_mode: 'helper',
         helper_available: true,
         helper_download_url: '/api/admin/web-accounts/login/helper/download',
+        remote_browser_available: !!loginBrowser.findBrowser(),
       });
     },
   },
@@ -667,7 +756,7 @@ const routes = [
       try { r = await web.api.userInfo(cookie, { agent: web.agentFor(null) }); } catch (e) {
         return sendJSON(res, 502, { ok: false, error: e.message });
       }
-      return sendJSON(res, r.ok ? 200 : 401, r.ok
+      return sendJSON(res, r.ok ? 200 : 422, r.ok
         ? { ok: true, uid: r.uid, nickname: r.nickname }
         : { ok: false, error: r.error, expired: !!r.expired });
     },

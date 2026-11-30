@@ -47,6 +47,13 @@ test('wrong and expired pairing codes are rejected', () => {
 
 test('both critical cookies are required before the code is consumed', () => {
   const started = loginHelper.start({ now: 1000 });
+  const emptyCred = loginHelper.claim(started.pairing_code, 'foo=bar', {
+    now: 1000,
+    remoteKey: 'empty-cred',
+  });
+  assert.equal(emptyCred.ok, false);
+  assert.match(emptyCred.error, /BDUSS|bce-long-term-sessionid/);
+
   const missingConsole = loginHelper.claim(started.pairing_code, 'BDUSS=x', {
     now: 1001,
     remoteKey: 'missing-console',
@@ -59,6 +66,16 @@ test('both critical cookies are required before the code is consumed', () => {
     remoteKey: 'accepted',
   });
   assert.equal(accepted.ok, true);
+});
+
+test('console session cookie without BDUSS is accepted for upstream verification', () => {
+  const started = loginHelper.start({ now: 1000 });
+  const claimed = loginHelper.claim(started.pairing_code, 'bce-long-term-sessionid=session-only', {
+    now: 1001,
+    remoteKey: 'console-only',
+  });
+  assert.equal(claimed.ok, true);
+  assert.equal(claimed.cookie, 'bce-long-term-sessionid=session-only');
 });
 
 test('concurrent claims cannot consume the same pairing code twice', () => {

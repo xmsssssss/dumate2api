@@ -25,10 +25,11 @@ ENV NODE_ENV=production \
     DUMATE_ADMIN_HOST=0.0.0.0 \
     DUMATE_ADMIN_PORT=9080 \
     DUMATE_ADMIN_GATEWAY_PORT=18081 \
-    DUMATE_ADMIN_DATA=/app/data
+    DUMATE_ADMIN_DATA=/app/data \
+    DUMATE_BROWSER_PATH=/usr/bin/chromium
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates gosu tini \
+  && apt-get install -y --no-install-recommends ca-certificates chromium fonts-wqy-zenhei gosu tini \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

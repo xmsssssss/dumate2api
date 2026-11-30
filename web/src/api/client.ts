@@ -10,7 +10,8 @@ client.interceptors.response.use(
   (res) => res,
   (err) => {
     const status = err.response?.status
-    if (status === 401 && !window.location.hash.startsWith('#/login')) {
+    const code = err.response?.data?.error
+    if (status === 401 && code === 'unauthorized' && !window.location.hash.startsWith('#/login')) {
       window.location.hash = '#/login'
     }
     return Promise.reject(err)

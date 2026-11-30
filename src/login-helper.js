@@ -7,7 +7,7 @@
 // the submitted cookie through a snapshot.
 const crypto = require('crypto');
 
-const LOGIN_URL = 'https://login.bce.baidu.com/?redirect=' +
+const LOGIN_URL = 'https://login.bce.baidu.com/?passport_phone=true&from=dumate&loginScene=dumate&redirect=' +
   encodeURIComponent('https://console.bce.baidu.com/');
 const SESSION_TTL_MS = 15 * 60 * 1000;
 const MAX_SESSIONS = 100;
@@ -44,7 +44,9 @@ function cookieNames(cookie) {
 
 function validateCookie(cookie) {
   const names = cookieNames(cookie);
-  if (!names.has('BDUSS')) return 'Cookie 缺少 BDUSS，请确认已完成百度登录';
+  if (!names.has('BDUSS') && !names.has('bce-long-term-sessionid')) {
+    return 'Cookie 缺少登录凭证（需包含 BDUSS 或 bce-long-term-sessionid），请确认已完成百度登录';
+  }
   if (!names.has('bce-long-term-sessionid')) {
     return 'Cookie 缺少 bce-long-term-sessionid，请登录后打开一次 console.bce.baidu.com';
   }

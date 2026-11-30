@@ -12,11 +12,15 @@
 // 因此只多了约 14MB 依赖而不是 130MB+。
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { chromium } = require('playwright-core');
 
-const LOGIN_URL = 'https://login.bce.baidu.com/?redirect=' +
+const LOGIN_URL = 'https://login.bce.baidu.com/?passport_phone=true&from=dumate&loginScene=dumate&redirect=' +
   encodeURIComponent('https://console.bce.baidu.com/');
 const TARGET_HOST = 'console.bce.baidu.com';
+const REMOTE_WIDTH = 1080;
+const REMOTE_HEIGHT = 700;
+const REMOTE_TTL_MS = 10 * 60 * 1000;
 
 // 登录后必须真正落到 console 域一次：bce-long-term-sessionid 这类会话
 // cookie 是访问该域时由服务端种下的，只登录 passport 不会产生它，
@@ -176,7 +180,7 @@ function cleanup() {
 // 判断 cookie 是否已具备登录态。光有 BDUSS 不够：调 /api/dumate/* 需要的是
 // console 域的会话（bce-long-term-sessionid），它只在访问过该域之后才存在。
 // 两者都齐了才算登录完成。
-function extractAuthCookie(cookies) {
+function extractAuthCookie(cookies, opts = {}) {
   const pick = (name) => {
     let best = null;
     for (const c of cookies) {
@@ -187,13 +191,24 @@ function extractAuthCookie(cookies) {
     return best;
   };
 
-  if (!pick('BDUSS')) return null;
+  const hasBduss = !!pick('BDUSS');
+  const hasConsole = !!pick('bce-long-term-sessionid');
+  if (!hasBduss && !(opts.allowConsoleOnly && hasConsole)) return null;
   // 缺会话 cookie 时返回 null，让轮询继续等——此时页面多半还在跳转中
-  if (!pick('bce-long-term-sessionid')) return null;
+  if (!hasConsole) return null;
 
   const byName = new Map();
   for (const c of cookies) {
     if (!c.value) continue;
+    const domain = String(c.domain || '').trim().replace(/^\./, '').toLowerCase();
+    if (opts.filterDomains && domain && !(
+      domain === 'baidu.com' ||
+      domain.endsWith('.baidu.com') ||
+      domain === 'dumate.cn' ||
+      domain.endsWith('.dumate.cn')
+    )) {
+      continue;
+    }
     const prev = byName.get(c.name);
     if (!prev || (c.domain || '').length > (prev.domain || '').length) byName.set(c.name, c);
   }
@@ -325,6 +340,380 @@ function cancel() {
   return { ok: true };
 }
 
+// ── 远程交互式浏览器登录（容器内无头 Chromium + CDP Screencast 流）─────────
+const remote = {
+  active: false,
+  sessionId: '',
+  status: 'idle', // idle | waiting | saving | saved | failed | cancelled
+  message: '',
+  name: '',
+  startedAt: 0,
+  expiresAt: 0,
+  account: null,
+  ctx: null,
+  page: null,
+  cdp: null,
+  profileDir: null,
+  pollTimer: null,
+  expireTimer: null,
+  lastFrame: null,
+  subscribers: new Set(),
+  completing: false,
+};
+
+function remotePublicState() {
+  return {
+    active: remote.active,
+    mode: 'remote',
+    session_id: remote.sessionId,
+    status: remote.status,
+    message: remote.message,
+    started_at: remote.startedAt,
+    expires_at: remote.expiresAt,
+    width: REMOTE_WIDTH,
+    height: REMOTE_HEIGHT,
+    ...(remote.account ? { account: remote.account } : {}),
+  };
+}
+
+function emitRemote(event, data) {
+  for (const fn of remote.subscribers) {
+    try { fn(event, data); } catch (e) { /* 连接可能已断开 */ }
+  }
+}
+
+function cleanupRemote() {
+  if (remote.pollTimer) { clearInterval(remote.pollTimer); remote.pollTimer = null; }
+  if (remote.expireTimer) { clearTimeout(remote.expireTimer); remote.expireTimer = null; }
+  const c = remote.ctx;
+  const cdp = remote.cdp;
+  const dir = remote.profileDir;
+  remote.ctx = null;
+  remote.page = null;
+  remote.cdp = null;
+  remote.profileDir = null;
+  remote.active = false;
+  if (cdp) {
+    cdp.send('Page.stopScreencast').catch(() => {});
+    cdp.detach().catch(() => {});
+  }
+  if (c) {
+    c.close()
+      .catch(() => {})
+      .then(() => removeProfileDir(dir));
+  } else {
+    removeProfileDir(dir);
+  }
+}
+
+async function attachRemotePage(page) {
+  if (!remote.ctx || !page || page.isClosed()) return;
+  const prevCdp = remote.cdp;
+  remote.page = page;
+  remote.cdp = null;
+  if (prevCdp) {
+    prevCdp.send('Page.stopScreencast').catch(() => {});
+    prevCdp.detach().catch(() => {});
+  }
+  try {
+    const cdp = await remote.ctx.newCDPSession(page);
+    remote.cdp = cdp;
+    cdp.on('Page.screencastFrame', ({ data, metadata, sessionId }) => {
+      cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
+      remote.lastFrame = {
+        data,
+        width: (metadata && metadata.deviceWidth) || REMOTE_WIDTH,
+        height: (metadata && metadata.deviceHeight) || REMOTE_HEIGHT,
+        ts: Date.now(),
+      };
+      emitRemote('frame', remote.lastFrame);
+    });
+    await cdp.send('Page.startScreencast', {
+      format: 'jpeg',
+      quality: 82,
+      maxWidth: REMOTE_WIDTH,
+      maxHeight: REMOTE_HEIGHT,
+      everyNthFrame: 1,
+    });
+    page.once('close', () => {
+      if (!remote.ctx || remote.page !== page) return;
+      const remaining = remote.ctx.pages().filter((p) => !p.isClosed());
+      if (remaining.length) {
+        attachRemotePage(remaining[remaining.length - 1]).catch(() => {});
+      }
+    });
+  } catch (e) {
+    // 页面已关闭或上下文正收尾
+  }
+}
+
+async function startRemote(opts = {}) {
+  if (remote.active) {
+    return { ok: false, error: '已有远程浏览器登录会话进行中，请先完成或取消' };
+  }
+  const exe = findBrowser();
+  if (!exe) {
+    return {
+      ok: false,
+      error: '服务端未找到可用的 Chromium / Chrome / Edge 浏览器。Docker 部署请重新构建最新镜像，或改用「本机登录助手」',
+      browser_available: false,
+    };
+  }
+
+  const now = Date.now();
+  remote.active = true;
+  remote.sessionId = crypto.randomBytes(18).toString('hex');
+  remote.status = 'waiting';
+  remote.message = '正在启动远程浏览器窗口…';
+  remote.name = String(opts.name || '').trim();
+  remote.startedAt = now;
+  remote.expiresAt = now + REMOTE_TTL_MS;
+  remote.account = null;
+  remote.lastFrame = null;
+  remote.completing = false;
+
+  const dir = newProfileDir();
+  remote.profileDir = dir;
+
+  try {
+    const args = [
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-dev-shm-usage',
+      '--disable-gpu',
+      ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-setuid-sandbox'] : []),
+    ];
+    const c = await chromium.launchPersistentContext(dir, {
+      executablePath: exe,
+      headless: true,
+      viewport: { width: REMOTE_WIDTH, height: REMOTE_HEIGHT },
+      deviceScaleFactor: 1,
+      locale: 'zh-CN',
+      timezoneId: 'Asia/Shanghai',
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      args,
+    });
+    remote.ctx = c;
+    c.on('page', (newPage) => {
+      attachRemotePage(newPage).catch(() => {});
+    });
+    c.on('close', () => {
+      if (remote.status === 'waiting') {
+        remote.status = 'cancelled';
+        remote.message = '远程浏览器窗口已关闭';
+        emitRemote('state', remotePublicState());
+      }
+      remote.active = false;
+      if (remote.pollTimer) { clearInterval(remote.pollTimer); remote.pollTimer = null; }
+      if (remote.expireTimer) { clearTimeout(remote.expireTimer); remote.expireTimer = null; }
+    });
+
+    const page = c.pages()[0] || (await c.newPage());
+    await attachRemotePage(page);
+    remote.message = '请在下方窗口中完成百度登录（支持短信、密码或手机扫码）';
+    emitRemote('state', remotePublicState());
+
+    page.goto(LOGIN_URL, { waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+
+    let nextSettleAt = 0;
+    let bdussSeenAt = 0;
+    let consoleOnlySince = 0;
+    const finishWithCookie = async (cookie) => {
+      if (remote.completing || !remote.active) return;
+      remote.completing = true;
+      remote.status = 'saving';
+      remote.message = '已捕获登录凭证，正在验证并保存账号…';
+      emitRemote('state', remotePublicState());
+      try {
+        const account = typeof opts.onCookie === 'function'
+          ? await opts.onCookie(cookie, remote.name)
+          : null;
+        remote.account = account;
+        remote.status = 'saved';
+        remote.message = '账号已添加';
+        emitRemote('state', remotePublicState());
+      } catch (e) {
+        remote.status = 'failed';
+        remote.message = e.message || '登录结果保存失败';
+        emitRemote('state', remotePublicState());
+      } finally {
+        cleanupRemote();
+      }
+    };
+
+    remote.pollTimer = setInterval(async () => {
+      if (!remote.ctx || remote.completing || remote.status !== 'waiting') return;
+      try {
+        const cookies = await remote.ctx.cookies();
+        const hasBduss = cookies.some((ck) => ck.name === 'BDUSS' && ck.value);
+        const hasConsole = cookies.some((ck) => ck.name === 'bce-long-term-sessionid' && ck.value);
+        if (hasBduss && hasConsole) {
+          const cookie = extractAuthCookie(cookies, { filterDomains: true });
+          if (cookie) {
+            await finishWithCookie(cookie);
+            return;
+          }
+        }
+        const t = Date.now();
+        if (hasBduss && !hasConsole) {
+          if (!bdussSeenAt) {
+            bdussSeenAt = t;
+            remote.message = '检测到百度登录，正在等待跳转建立会话…';
+            emitRemote('state', remotePublicState());
+          } else if (t - bdussSeenAt >= 3000 && t >= nextSettleAt) {
+            nextSettleAt = t + 8000;
+            remote.message = '检测到百度登录，正在建立控制台会话…';
+            emitRemote('state', remotePublicState());
+            const active = remote.page;
+            if (active && !active.isClosed()) {
+              for (const u of SETTLE_URLS) {
+                try { await active.goto(u, { waitUntil: 'domcontentloaded', timeout: 20000 }); } catch (e) { /* 继续 */ }
+              }
+            }
+          }
+        } else if (!hasBduss && hasConsole) {
+          if (!consoleOnlySince) {
+            consoleOnlySince = t;
+            remote.message = '检测到控制台会话，正在等待完整登录态…';
+            emitRemote('state', remotePublicState());
+          } else if (t - consoleOnlySince >= 4000) {
+            const cookie = extractAuthCookie(cookies, { filterDomains: true, allowConsoleOnly: true });
+            if (cookie) {
+              await finishWithCookie(cookie);
+            }
+          }
+        }
+      } catch (e) {
+        // 上下文已关闭时交给 close 处理
+      }
+    }, 1200);
+    if (remote.pollTimer.unref) remote.pollTimer.unref();
+
+    remote.expireTimer = setTimeout(() => {
+      if (remote.status === 'waiting') {
+        remote.status = 'failed';
+        remote.message = '远程登录超时（10 分钟），请重新启动';
+        emitRemote('state', remotePublicState());
+        cleanupRemote();
+      }
+    }, REMOTE_TTL_MS);
+    if (remote.expireTimer.unref) remote.expireTimer.unref();
+
+    return { ok: true, ...remotePublicState() };
+  } catch (e) {
+    remote.status = 'failed';
+    remote.message = e.message;
+    cleanupRemote();
+    return { ok: false, error: e.message };
+  }
+}
+
+function matchRemoteSession(sessionId) {
+  const a = Buffer.from(String(sessionId || ''), 'utf8');
+  const b = Buffer.from(String(remote.sessionId || ''), 'utf8');
+  if (!a.length || a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function remoteSnapshot(sessionId) {
+  if (!remote.sessionId || (sessionId && !matchRemoteSession(sessionId))) return null;
+  return remotePublicState();
+}
+
+function subscribeRemote(sessionId, listener) {
+  if (!remote.sessionId || !matchRemoteSession(sessionId)) return null;
+  remote.subscribers.add(listener);
+  listener('state', remotePublicState());
+  if (remote.lastFrame) listener('frame', remote.lastFrame);
+  return () => { remote.subscribers.delete(listener); };
+}
+
+const ALLOWED_MOUSE_BUTTONS = new Set(['left', 'right', 'middle', 'none']);
+
+async function sendRemoteInput(sessionId, ev) {
+  if (!remote.active || !matchRemoteSession(sessionId) || !remote.cdp) {
+    return { ok: false, status: 404, error: '远程浏览器会话不存在或已结束' };
+  }
+  if (!ev || typeof ev !== 'object') {
+    return { ok: false, status: 400, error: '无效的输入事件' };
+  }
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, Number(v) || 0));
+  try {
+    if (ev.type === 'mousePressed' || ev.type === 'mouseReleased' || ev.type === 'mouseMoved') {
+      const button = ALLOWED_MOUSE_BUTTONS.has(ev.button) ? ev.button : 'left';
+      await remote.cdp.send('Input.dispatchMouseEvent', {
+        type: ev.type,
+        x: Math.round(clamp(ev.x, 0, REMOTE_WIDTH)),
+        y: Math.round(clamp(ev.y, 0, REMOTE_HEIGHT)),
+        button,
+        clickCount: ev.type === 'mouseMoved' ? 0 : Math.max(1, Math.min(2, Math.round(Number(ev.clickCount) || 1))),
+      });
+      return { ok: true };
+    }
+    if (ev.type === 'mouseWheel') {
+      await remote.cdp.send('Input.dispatchMouseEvent', {
+        type: 'mouseWheel',
+        x: Math.round(clamp(ev.x, 0, REMOTE_WIDTH)),
+        y: Math.round(clamp(ev.y, 0, REMOTE_HEIGHT)),
+        deltaX: clamp(ev.deltaX, -1200, 1200),
+        deltaY: clamp(ev.deltaY, -1200, 1200),
+      });
+      return { ok: true };
+    }
+    if (ev.type === 'keyDown' || ev.type === 'keyUp') {
+      const params = {
+        type: ev.type,
+        key: String(ev.key || '').slice(0, 32),
+        code: String(ev.code || '').slice(0, 32),
+        modifiers: Number(ev.modifiers) || 0,
+      };
+      if (Number.isFinite(Number(ev.windowsVirtualKeyCode))) {
+        params.windowsVirtualKeyCode = Number(ev.windowsVirtualKeyCode);
+      }
+      if (typeof ev.text === 'string' && ev.text.length <= 8) {
+        params.text = ev.text;
+      }
+      await remote.cdp.send('Input.dispatchKeyEvent', params);
+      return { ok: true };
+    }
+    if (ev.type === 'text') {
+      const text = String(ev.text || '');
+      if (text.length > 1000) return { ok: false, status: 400, error: '文本过长' };
+      if (text) await remote.cdp.send('Input.insertText', { text });
+      return { ok: true };
+    }
+    if (ev.type === 'reload') {
+      if (remote.page && !remote.page.isClosed()) {
+        await remote.page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+      }
+      return { ok: true };
+    }
+    if (ev.type === 'back') {
+      if (remote.page && !remote.page.isClosed()) {
+        await remote.page.goBack({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+      }
+      return { ok: true };
+    }
+    return { ok: false, status: 400, error: '不支持的操作类型' };
+  } catch (e) {
+    return { ok: false, status: 409, error: e.message };
+  }
+}
+
+function cancelRemote(sessionId) {
+  if (sessionId && remote.sessionId && !matchRemoteSession(sessionId)) {
+    return null;
+  }
+  if (!remote.active && !remote.ctx) {
+    return { active: false, mode: 'remote', status: 'cancelled', message: '已取消' };
+  }
+  remote.status = 'cancelled';
+  remote.message = '已取消';
+  emitRemote('state', remotePublicState());
+  cleanupRemote();
+  return remotePublicState();
+}
+
 module.exports = {
   start,
   cancel,
@@ -335,4 +724,11 @@ module.exports = {
   hasDisplay,
   LOGIN_URL,
   extractAuthCookie,
+  startRemote,
+  cancelRemote,
+  remoteSnapshot,
+  subscribeRemote,
+  sendRemoteInput,
+  REMOTE_WIDTH,
+  REMOTE_HEIGHT,
 };
