@@ -1,26 +1,39 @@
-FROM node:24-bookworm-slim AS build
+ARG NODE_IMAGE=docker.m.daocloud.io/library/node:24-bookworm-slim
+FROM ${NODE_IMAGE} AS build
 
-ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+ARG PNPM_VERSION=10
+
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+    COREPACK_NPM_REGISTRY=${NPM_REGISTRY} \
+    npm_config_registry=${NPM_REGISTRY} \
+    npm_config_fetch_retries=5 \
+    npm_config_fetch_timeout=120000 \
+    npm_config_network_concurrency=8
 
 RUN corepack enable \
-  && corepack prepare pnpm@10 --activate
+  && corepack prepare pnpm@${PNPM_VERSION} --activate
 
 WORKDIR /app
 
 COPY package.json pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile --prod --prefer-offline --reporter=append-only
 COPY channels.def.json ./
-RUN pnpm install --frozen-lockfile --prod
 
 WORKDIR /app/web
 COPY web/package.json web/pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --frozen-lockfile --prefer-offline --reporter=append-only
 COPY web/ ./
 RUN pnpm run build
 
 
-FROM node:24-bookworm-slim AS runtime
+FROM ${NODE_IMAGE} AS runtime
+
+ARG DEBIAN_MIRROR=http://mirrors.aliyun.com/debian
+ARG DEBIAN_SECURITY_MIRROR=http://mirrors.aliyun.com/debian-security
 
 ENV NODE_ENV=production \
+    DEBIAN_FRONTEND=noninteractive \
     DUMATE2API_HOST=127.0.0.1 \
     DUMATE2API_PORT=18081 \
     DUMATE_ADMIN_HOST=0.0.0.0 \
@@ -29,9 +42,24 @@ ENV NODE_ENV=production \
     DUMATE_ADMIN_DATA=/app/data \
     DUMATE_BROWSER_PATH=/usr/bin/chromium
 
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates chromium fonts-wqy-zenhei gosu tini \
-  && rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+  for source in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do \
+    [ -f "$source" ] || continue; \
+    sed -i \
+      -e "s|http://deb.debian.org/debian-security|${DEBIAN_SECURITY_MIRROR}|g" \
+      -e "s|https://deb.debian.org/debian-security|${DEBIAN_SECURITY_MIRROR}|g" \
+      -e "s|http://deb.debian.org/debian|${DEBIAN_MIRROR}|g" \
+      -e "s|https://deb.debian.org/debian|${DEBIAN_MIRROR}|g" \
+      "$source"; \
+  done; \
+  printf '%s\n' \
+    'Acquire::Retries "5";' \
+    'Acquire::http::Timeout "30";' \
+    'Acquire::https::Timeout "30";' \
+    > /etc/apt/apt.conf.d/99dumate-network; \
+  apt-get update; \
+  apt-get install -y --no-install-recommends ca-certificates chromium fonts-wqy-zenhei gosu tini; \
+  rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 
 WORKDIR /app
 

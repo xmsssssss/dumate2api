@@ -55,6 +55,8 @@ docker compose up -d --build
 docker compose logs -f dumate2api
 ```
 
+国内网络默认使用 DaoCloud Node 基础镜像、npmmirror 依赖源和阿里云 Debian 源。需要切换镜像时，在 `.env` 中设置 `DUMATE_NODE_IMAGE`、`DUMATE_NPM_REGISTRY`、`DUMATE_DEBIAN_MIRROR` 与 `DUMATE_DEBIAN_SECURITY_MIRROR`，然后重新执行 `docker compose up -d --build`。
+
 管理页面、管理 API 和模型 API 共用唯一公开端口 `9080`。远程服务器可在 `.env` 中设置：
 
 ```dotenv
