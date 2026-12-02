@@ -109,7 +109,7 @@ docker compose up -d --build
 docker compose ps
 ```
 
-默认构建配置已经针对国内网络做了加速：Node 基础镜像走 DaoCloud 镜像，npm/pnpm 使用 npmmirror，Debian apt 使用阿里云镜像，并启用下载重试。依赖安装层会复用 Docker 缓存，后续只改业务代码不会重新下载 Chromium 和前端依赖。
+默认构建配置已经针对国内网络做了加速：Node 基础镜像走 DaoCloud 镜像，npm/pnpm 使用 npmmirror，Debian apt 使用华为云镜像，并启用下载重试。依赖安装层和 apt 包缓存会被复用，后续只改业务代码不会重新下载 Chromium 和前端依赖。
 
 如果服务器使用其他镜像服务，或需要完全走官方源，可在 `.env` 中覆盖：
 
@@ -175,8 +175,8 @@ docker compose up -d
 | `DUMATE_NODE_IMAGE` | `docker.m.daocloud.io/library/node:24-bookworm-slim` | 构建使用的基础镜像；无法访问国内镜像时可改回 `node:24-bookworm-slim` |
 | `DUMATE_NPM_REGISTRY` | `https://registry.npmmirror.com` | pnpm 依赖源 |
 | `DUMATE_PNPM_VERSION` | `10` | 构建阶段使用的 pnpm 版本 |
-| `DUMATE_DEBIAN_MIRROR` | `http://mirrors.aliyun.com/debian` | Debian 主软件源 |
-| `DUMATE_DEBIAN_SECURITY_MIRROR` | `http://mirrors.aliyun.com/debian-security` | Debian 安全软件源 |
+| `DUMATE_DEBIAN_MIRROR` | `https://repo.huaweicloud.com/debian` | Debian 主软件源 |
+| `DUMATE_DEBIAN_SECURITY_MIRROR` | `https://repo.huaweicloud.com/debian-security` | Debian 安全软件源 |
 
 远程服务器部署时，在 `.env` 中设置：
 

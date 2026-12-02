@@ -29,8 +29,8 @@ RUN pnpm run build
 
 FROM ${NODE_IMAGE} AS runtime
 
-ARG DEBIAN_MIRROR=http://mirrors.aliyun.com/debian
-ARG DEBIAN_SECURITY_MIRROR=http://mirrors.aliyun.com/debian-security
+ARG DEBIAN_MIRROR=https://repo.huaweicloud.com/debian
+ARG DEBIAN_SECURITY_MIRROR=https://repo.huaweicloud.com/debian-security
 
 ENV NODE_ENV=production \
     DEBIAN_FRONTEND=noninteractive \
@@ -42,7 +42,9 @@ ENV NODE_ENV=production \
     DUMATE_ADMIN_DATA=/app/data \
     DUMATE_BROWSER_PATH=/usr/bin/chromium
 
-RUN set -eux; \
+RUN --mount=type=cache,id=dumate-apt-cache,target=/var/cache/apt,sharing=locked \
+  --mount=type=cache,id=dumate-apt-lists,target=/var/lib/apt/lists,sharing=locked \
+  set -eux; \
   for source in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do \
     [ -f "$source" ] || continue; \
     sed -i \
@@ -54,12 +56,12 @@ RUN set -eux; \
   done; \
   printf '%s\n' \
     'Acquire::Retries "5";' \
+    'Acquire::Languages "none";' \
     'Acquire::http::Timeout "30";' \
     'Acquire::https::Timeout "30";' \
     > /etc/apt/apt.conf.d/99dumate-network; \
   apt-get update; \
-  apt-get install -y --no-install-recommends ca-certificates chromium fonts-wqy-zenhei gosu tini; \
-  rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
+  apt-get install -y --no-install-recommends ca-certificates chromium fonts-wqy-zenhei gosu tini
 
 WORKDIR /app
 
