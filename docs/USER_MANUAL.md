@@ -45,6 +45,8 @@ DuMate2API 是运行在本机的**模型网关 + 进程管理器**，它把五�
 - 桌面认证文件上传需要 DuMate 桌面端已登录
 - 至少配置**一条通道**的凭证（任一通道不可用不会阻断网关启动）
 
+**平台边界**：唯一 Windows 专属的是「桌面后端链路」（`DUMATE_DUMATE_SOURCE=auto/desktop`，拉起 `dumate-main-server.exe`）。macOS / Linux 默认走**网页凭证链路**，不受影响；管理端会明确标注桌面客户端仅支持 Windows。进程探测在 macOS / Linux 使用 `ps` + `lsof`，不依赖 PowerShell。
+
 ### 2.2 Docker 启动（推荐）
 
 ```powershell
@@ -53,13 +55,7 @@ docker compose up -d --build
 docker compose logs -f dumate2api
 ```
 
-浏览器打开唯一公开入口：
-
-```text
-http://127.0.0.1:9080
-```
-
-管理页面、管理 API 和模型 API 都使用这个端口。远程服务器可在 `.env` 中设置：
+管理页面、管理 API 和模型 API 共用唯一公开端口 `9080`。远程服务器可在 `.env` 中设置：
 
 ```dotenv
 DUMATE_BIND_ADDR=0.0.0.0
@@ -78,9 +74,9 @@ pnpm --dir web run build
 start-dev.bat
 ```
 
-`start-dev.bat` 同时启动公开入口 `9080` 和内部模型网关 `18081`。关闭该窗口会停止两个进程。也可以使用 `launcher/dumate2api-tray.vbs` 从托盘启动同一套服务；托盘窗口关闭后服务仍运行，选择「关闭服务」或「完全退出」才停止。
+Windows 的 `start-dev.bat` 同时启动公开入口 `9080` 和内部模型网关 `18081`。macOS / Linux 可使用 `./start.sh`、`./stop.sh`、`./restart.sh`，默认语义相同。也可以使用 `launcher/dumate2api-tray.vbs` 从托盘启动同一套服务。
 
-`stable/` 快照已退役。旧快捷方式请改用托盘或 `start-dev.bat`，无需迁移现有 `data/` 中的账号与密钥。
+`stable/` 快照已退役。旧快捷方式请改用托盘或启动脚本，无需迁移现有 `data/` 中的账号与密钥。
 
 ### 2.4 端口一览
 
@@ -172,6 +168,16 @@ TRAE / Qoder / WorkBuddy 还有**区域视图**（顶栏「国内版 / 国际版
 
 ### 登录态 / 各通道账号
 千问、TRAE、Qoder 的账号管理：查看 token 有效期、添加/删除账号、指定主账号（千问）、多账号切换。**refresh token 已过期的账号会标橙提示**——access token 到期后无法自动续期，需要重新登录。
+
+### 账号导入导出（换机 / 多实例迁移）
+**在「账号管理」页底部的「导入 / 导出」卡**（admin 专属，五条通道都有）。默认只处理当前通道，卡上另有「导出全部通道」按钮用于一次带走所有号。
+
+- **导出**：单通道或全部通道；文件含 cookie / refresh token **明文**，按密码级保管（不要进仓库）。导出动作落管理审计（只记通道与条数）。
+- **导入**：按业务键 upsert——搭子按 BDUSS 尾号，直连通道按 `uid` + 区域。`id` 一律重新分配，所以**不要**直接拷 `data/*-accounts.json`（会撞号，改一个号会改到别人身上）。
+- **冲突策略**：`跳过`（默认，只补新号）/ `覆盖`（源机换过 token 时才用）。
+- **已过期凭证**：导入结果里单列「N 个凭证已过期」，需重新登录该账号才能用——迁移本身没错，是号老了。
+- **不搬的字段**：`id`、`lastError`、`lastErrorAt`。错误状态属于源机此刻，搬过来会把早已自愈的故障当成当前的。
+- 与「账户管理 → 导出配置备份」分工不同：那个搬**配置**（模型映射 / key / 用户表），这个搬**账号凭证**。
 
 ### API Key
 密钥的创建、白名单/通道绑定配置、用量统计（按通道分开计数）。

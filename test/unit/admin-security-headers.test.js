@@ -24,9 +24,10 @@ const SRC = fs.readFileSync(
 test('sendFile：HTML 带完整 CSP，静态资源至少带 nosniff/DENY/no-referrer', () => {
   assert.match(SRC, /applySecurityHeaders\(isEntry \? 'html' : 'static'\)/,
     'sendFile 要按扩展名分流（html 给 CSP）');
-  // CSP 关键指令齐全
+  // CSP 关键指令齐全（script-src 除 'self' 外必须带主题脚本的 hash 白名单——
+  // 见下一个用例）
   assert.match(SRC, /default-src 'self'/);
-  assert.match(SRC, /script-src 'self'/);
+  assert.match(SRC, /script-src 'self' 'sha256-/);
   assert.match(SRC, /style-src 'self' 'unsafe-inline'/);
   assert.match(SRC, /frame-ancestors 'none'/, '防点击劫持（等价 XFO: DENY）');
   assert.match(SRC, /object-src 'none'/);
@@ -51,6 +52,12 @@ test('三个头的值正确（nosniff / DENY / no-referrer）', () => {
   assert.match(SRC, /'X-Content-Type-Options': 'nosniff'/);
   assert.match(SRC, /'X-Frame-Options': 'DENY'/);
   assert.match(SRC, /'Referrer-Policy': 'no-referrer'/);
+});
+
+test('noindex：X-Robots-Tag 头 + index.html robots meta（P3，公网化前置）', () => {
+  assert.match(SRC, /'X-Robots-Tag': 'noindex, nofollow'/, 'applySecurityHeaders 全 kind 都带 noindex');
+  const html = fs.readFileSync(path.resolve(__dirname, '../../web/index.html'), 'utf8');
+  assert.match(html, /<meta name="robots" content="noindex, nofollow"\s*\/?>/, '入口模板带 robots meta（覆盖静态托管不经 server.js 的场景）');
 });
 
 // ---- 清单其余各项的接线自证（防被当冗余删掉） ----

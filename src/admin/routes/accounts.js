@@ -84,14 +84,6 @@ function poolEntries(list) {
   }));
 }
 
-function poolCounts(entries) {
-  return {
-    accounts_total: entries.length,
-    accounts_ready: entries.filter((a) => a.enabled && a.state === 'healthy').length,
-    cooling: entries.filter((a) => a.cooling).length,
-  };
-}
-
 function readGatewayHealth(port) {
   return new Promise((resolve) => {
     const req = http.get({ host: '127.0.0.1', port, path: '/health', timeout: 3000 }, (res) => {
@@ -113,6 +105,25 @@ function readGatewayHealth(port) {
     req.on('error', () => resolve(null));
     req.on('timeout', () => { req.destroy(); resolve(null); });
   });
+}
+
+/**
+ * 给 /health 补上 accounts_ready / accounts_total。
+ *
+ * 主网关（9080）的 /health 只报通道级 ready，不报账号数——那是已废弃的
+ * 9084（web-gateway.js）专有字段。但界面要显示「可用 N / 共 M」，所以这里
+ * 用本地池状态补齐。网关没响应时保持 health 为 null，界面据此显示
+ * 「网关未启动」，不会把离线状态伪装成 0 / 0。
+ */
+function withPoolCounts(health, poolState) {
+  const entries = (poolState && poolState.entries) || [];
+  const counts = {
+    accounts_total: entries.length,
+    // 「可用」= 参与轮询且不在冷却（与 web-gateway.js 的 /health 同口径）
+    accounts_ready: entries.filter((a) => a.enabled !== false && !a.cooling && a.state !== 'disabled' && a.state !== 'paused').length,
+    cooling: entries.filter((a) => a.cooling).length,
+  };
+  return Object.assign({}, health || {}, counts);
 }
 
 async function backfillNickname(account) {
@@ -476,6 +487,9 @@ async function createBrowserAccount(cookie, wantName, auditSource, opts = {}) {
 }
 
 const routes = [
+  // 回收站四路由（批次十六）：列表/清空/恢复/永久删除。放最前——
+  // 字面 /trash 必须先于下方 PATCH/DELETE '/:id' 这类参数路由被匹配到
+  ...require('../trash').routesFor('dumate'),
   {
     // Docker/远程部署读不到用户电脑上的桌面端文件。浏览器只负责把两份
     // 文件内容提交过来，解密、域过滤、去重与落库全部在服务器完成。
@@ -717,6 +731,7 @@ const routes = [
     method: 'GET',
     path: '/login-url',
     handler: ({ res }) => {
+      const browserFound = !!loginBrowser.findBrowser();
       return sendJSON(res, 200, {
         url: loginHelper.LOGIN_URL,
         steps: [
@@ -729,7 +744,8 @@ const routes = [
         recommended_mode: 'helper',
         helper_available: true,
         helper_download_url: '/api/admin/web-accounts/login/helper/download',
-        remote_browser_available: !!loginBrowser.findBrowser(),
+        remote_browser_available: browserFound,
+        browser_available: browserFound && !!loginBrowser.hasDisplay(),
       });
     },
   },
@@ -790,10 +806,11 @@ const routes = [
     method: 'DELETE',
     path: '/:id',
     handler: ({ res, params }) => {
-      const ok = accounts.remove(params[0]);
-      if (!ok) return sendJSON(res, 404, { error: '账号不存在' });
+      // 批次十六：删除 = 移入回收站（30 天可恢复）；永久删除走 DELETE /trash/:key
+      const r = require('../trash').trashAccount('dumate', params[0]);
+      if (!r.ok) return sendJSON(res, 404, { error: r.error });
       require('../../admin/auth').audit('admin', 'web_account_delete', params[0]);
-      return sendJSON(res, 200, { ok: true });
+      return sendJSON(res, 200, { ok: true, trashed: true, name: r.name });
     },
   },
   {
@@ -1457,11 +1474,19 @@ const routes = [
         // 即将过期的积分明细（账号 × 到期日）。空数组 = 30 天内无损失
         expiring_points_rows: expiringPoints,
         // 上游/池状态
-        upstream: {
-          gateway_online: !!gw,
-          gateway_port: port,
-          ...(gw ? poolCounts(poolEntries(list)) : { accounts_total: null, accounts_ready: null, cooling: null }),
-        },
+        upstream: (() => {
+          // 主网关的 /health 不报账号数，用本地池状态补；
+          // 网关未启动时这些数字没有意义，如实标 null 而不是填 0。
+          const ps = { entries: poolEntries(list) };
+          const h = withPoolCounts(gw, ps);
+          return {
+            gateway_online: !!gw,
+            gateway_port: port,
+            accounts_total: gw ? h.accounts_total : null,
+            accounts_ready: gw ? h.accounts_ready : null,
+            cooling: gw ? (ps.entries || []).filter((x) => x.cooling).length : null,
+          };
+        })(),
         accounts: enriched,
       });
     },
@@ -1580,7 +1605,7 @@ const routes = [
       return sendJSON(res, 200, {
         gateway_port: port,
         gateway_online: !!health,
-        health: health ? { ...health, ...poolCounts(poolState.entries) } : null,
+        health: health ? withPoolCounts(health, poolState) : null,
         accounts: list,
         pool_state: poolState,
       });
