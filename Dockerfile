@@ -8,6 +8,7 @@ RUN corepack enable \
 WORKDIR /app
 
 COPY package.json pnpm-lock.yaml ./
+COPY channels.def.json ./
 RUN pnpm install --frozen-lockfile --prod
 
 WORKDIR /app/web
@@ -37,6 +38,7 @@ WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/web/dist ./web/dist
 COPY package.json pnpm-lock.yaml ./
+COPY channels.def.json ./
 COPY src ./src
 COPY login-helper ./login-helper
 COPY docker/healthcheck.js ./docker/healthcheck.js
