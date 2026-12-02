@@ -6,8 +6,8 @@ services:
         NODE_IMAGE: "${DUMATE_NODE_IMAGE:-docker.m.daocloud.io/library/node:24-bookworm-slim}"
         NPM_REGISTRY: "${DUMATE_NPM_REGISTRY:-https://registry.npmmirror.com}"
         PNPM_VERSION: "${DUMATE_PNPM_VERSION:-10}"
-        DEBIAN_MIRROR: "${DUMATE_DEBIAN_MIRROR:-https://repo.huaweicloud.com/debian}"
-        DEBIAN_SECURITY_MIRROR: "${DUMATE_DEBIAN_SECURITY_MIRROR:-https://repo.huaweicloud.com/debian-security}"
+        DEBIAN_MIRROR: "${DUMATE_DEBIAN_MIRROR:-http://repo.huaweicloud.com/debian}"
+        DEBIAN_SECURITY_MIRROR: "${DUMATE_DEBIAN_SECURITY_MIRROR:-http://repo.huaweicloud.com/debian-security}"
     image: ${DUMATE_IMAGE:-dumate2api:local}
     restart: unless-stopped
     ports:

@@ -29,8 +29,8 @@ RUN pnpm run build
 
 FROM ${NODE_IMAGE} AS runtime
 
-ARG DEBIAN_MIRROR=https://repo.huaweicloud.com/debian
-ARG DEBIAN_SECURITY_MIRROR=https://repo.huaweicloud.com/debian-security
+ARG DEBIAN_MIRROR=http://repo.huaweicloud.com/debian
+ARG DEBIAN_SECURITY_MIRROR=http://repo.huaweicloud.com/debian-security
 
 ENV NODE_ENV=production \
     DEBIAN_FRONTEND=noninteractive \
@@ -42,9 +42,15 @@ ENV NODE_ENV=production \
     DUMATE_ADMIN_DATA=/app/data \
     DUMATE_BROWSER_PATH=/usr/bin/chromium
 
+# The slim runtime has no CA bundle until apt installs ca-certificates.
 RUN --mount=type=cache,id=dumate-apt-cache,target=/var/cache/apt,sharing=locked \
-  --mount=type=cache,id=dumate-apt-lists,target=/var/lib/apt/lists,sharing=locked \
   set -eux; \
+  case "${DEBIAN_MIRROR}" in \
+    https://repo.huaweicloud.com/*) DEBIAN_MIRROR="http://${DEBIAN_MIRROR#https://}" ;; \
+  esac; \
+  case "${DEBIAN_SECURITY_MIRROR}" in \
+    https://repo.huaweicloud.com/*) DEBIAN_SECURITY_MIRROR="http://${DEBIAN_SECURITY_MIRROR#https://}" ;; \
+  esac; \
   for source in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do \
     [ -f "$source" ] || continue; \
     sed -i \
@@ -60,6 +66,7 @@ RUN --mount=type=cache,id=dumate-apt-cache,target=/var/cache/apt,sharing=locked 
     'Acquire::http::Timeout "30";' \
     'Acquire::https::Timeout "30";' \
     > /etc/apt/apt.conf.d/99dumate-network; \
+  rm -rf /var/lib/apt/lists/*; \
   apt-get update; \
   apt-get install -y --no-install-recommends ca-certificates chromium fonts-wqy-zenhei gosu tini
 
