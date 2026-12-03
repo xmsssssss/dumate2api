@@ -113,8 +113,10 @@ function seedDumate(rows) {
     assert.strictEqual(list.body.entries[0].key, '11');
     assert.strictEqual(list.body.entries[0].name, '十一号');
     // 回收站文件权限收紧（含凭据，0600）
-    const mode = fs.statSync(path.join(TMP, trash.SPECS.dumate.file)).mode & 0o777;
-    assert.strictEqual(mode, 0o600, `回收站文件 0600（实为 ${mode.toString(8)}）`);
+    if (process.platform !== 'win32') {
+      const mode = fs.statSync(path.join(TMP, trash.SPECS.dumate.file)).mode & 0o777;
+      assert.strictEqual(mode, 0o600, `回收站文件 0600（实为 ${mode.toString(8)}）`);
+    }
   });
 
   // 4. 恢复：账号回 live、凭据逐字还原；恢复后条目消失

@@ -140,9 +140,12 @@ function buildZip(files) {
     local.writeUInt16LE(0, 28);          // extra len
     chunks.push(local, nameBuf, payload);
 
+    // 可选 POSIX 权限位。日志导出不传 mode，保持原行为；发行包给 start.sh
+    // 等脚本传 0o755，保证 unzip 后可执行。
+    const hasMode = Number.isInteger(f.mode);
     const cd = Buffer.alloc(46);
     cd.writeUInt32LE(0x02014b50, 0);
-    cd.writeUInt16LE(20, 4);             // version made by
+    cd.writeUInt16LE(hasMode ? 0x0314 : 20, 4); // version made by
     cd.writeUInt16LE(20, 6);             // version needed
     cd.writeUInt16LE(0, 8);              // flags
     cd.writeUInt16LE(method, 10);
@@ -156,7 +159,7 @@ function buildZip(files) {
     cd.writeUInt16LE(0, 32);             // comment len
     cd.writeUInt16LE(0, 34);             // disk number start
     cd.writeUInt16LE(0, 36);             // internal attrs
-    cd.writeUInt32LE(0, 38);             // external attrs
+    cd.writeUInt32LE(hasMode ? (((f.mode & 0xffff) << 16) | 0x20) >>> 0 : 0, 38);
     cd.writeUInt32LE(offset, 42);        // local header 偏移
     central.push(Buffer.concat([cd, nameBuf]));
 

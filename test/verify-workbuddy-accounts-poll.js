@@ -23,7 +23,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { pathToFileURL } = require('url');
+const { importTs } = require('./ts-module');
 
 const ROOT = path.resolve(__dirname, '..');
 const COMPONENT = path.join(ROOT, 'web', 'src', 'components', 'workbuddy', 'WorkBuddyAccounts.vue');
@@ -95,7 +95,7 @@ function main() {
 
   // ---- 7. 纯函数仍可加载（防止有人给它加 import 把它变成不可测）----
   return (async () => {
-    const pg = await import(pathToFileURL(PAGING).href);
+    const pg = await importTs(PAGING);
     ok('paging.ts 可被 Node 直接 import（类型擦除路径未破）',
       typeof pg.pageSlice === 'function' && typeof pg.sameSig === 'function');
 

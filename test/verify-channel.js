@@ -6,6 +6,51 @@
 //
 // 用途：改完通道过滤或积分归因后，一条命令确认「搭子/千问的数字对得上」，
 // 而不必手工点一遍四个页面。
+//
+// 干净检出（CI）下自动播种：本机有历史请求时按真实数据验证；没有时写入
+// 临时目录再跑，避免把「本机恰好有数据」误当成过滤逻辑通过。
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const ROOT = path.resolve(__dirname, '..');
+
+function requestsFile() {
+  return path.join(process.env.DUMATE_ADMIN_DATA || path.join(ROOT, 'data'), 'requests.jsonl');
+}
+
+function hasRealData() {
+  try { return fs.statSync(requestsFile()).size > 0; } catch (e) { return false; }
+}
+
+function seed(dir) {
+  const now = Date.now();
+  const rows = [
+    {
+      ts: now - 60000, channel: 'dumate', model: 'model-text', status: 200, ms: 1200,
+      first_token_ms: 300, input_tokens: 100, output_tokens: 50, total_tokens: 150, req_id: 'seed-dm-1',
+    },
+    {
+      ts: now - 30000, channel: 'qwenwork', model: 'qwen/flash', status: 200, ms: 900,
+      first_token_ms: 400, input_tokens: 80, output_tokens: 40, total_tokens: 120, req_id: 'seed-qw-1',
+    },
+  ];
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'requests.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  fs.writeFileSync(
+    path.join(dir, 'qwenwork-credits.jsonl'),
+    JSON.stringify({ req_id: 'seed-qw-1', total: 1.25, balance: 98.75, account: 'seed', concurrent: false, ts: now - 29000 }) + '\n'
+  );
+}
+
+let tmpData = null;
+if (!hasRealData()) {
+  tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'd2a-verify-channel-'));
+  process.env.DUMATE_ADMIN_DATA = tmpData;
+  seed(tmpData);
+  console.log('（本机无历史请求，已播种合成数据到临时目录）');
+}
+
 const usage = require('../src/admin/routes/usage');
 const reqlogs = require('../src/admin/routes/reqlogs');
 const reqlog = require('../src/reqlog');
@@ -94,5 +139,6 @@ function check(label, cond, detail) {
   console.log('');
 
   console.log(failures === 0 ? '全部通过' : `${failures} 项失败`);
+  if (tmpData) { try { fs.rmSync(tmpData, { recursive: true, force: true }); } catch (e) { /* 交给系统清理 */ } }
   process.exit(failures === 0 ? 0 : 1);
 })();

@@ -69,8 +69,10 @@ const state = {
 let timer = null;
 let firstTimer = null;
 
+// 这个 sleep 被 runOnce 的账号间间隔 await，不能 unref。否则事件循环一空时
+// Node 22 会直接退出，await 的 promise 永不 settle；排程 timer 仍保持 unref。
 function sleep(ms) {
-  return ms > 0 ? new Promise((r) => { const t = setTimeout(r, ms); if (t.unref) t.unref(); }) : Promise.resolve();
+  return ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve();
 }
 
 function schedule() {

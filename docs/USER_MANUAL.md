@@ -41,13 +41,27 @@ DuMate2API 是运行在本机的**模型网关 + 进程管理器**，它把五�
 ### 2.1 前置条件
 
 - **Docker Desktop / Docker Engine + Compose**，或 **Node.js >= 18**
+- 也可从 GitHub Releases 下载已构建发行包，只需 Node.js >= 18
 - 浏览器登录助手需要 Windows 10+ 与 Chrome 或 Edge
 - 桌面认证文件上传需要 DuMate 桌面端已登录
 - 至少配置**一条通道**的凭证（任一通道不可用不会阻断网关启动）
 
 **平台边界**：唯一 Windows 专属的是「桌面后端链路」（`DUMATE_DUMATE_SOURCE=auto/desktop`，拉起 `dumate-main-server.exe`）。macOS / Linux 默认走**网页凭证链路**，不受影响；管理端会明确标注桌面客户端仅支持 Windows。进程探测在 macOS / Linux 使用 `ps` + `lsof`，不依赖 PowerShell。
 
-### 2.2 Docker 启动（推荐）
+### 2.2 发行包启动
+
+从 [GitHub Releases](https://github.com/xmsssssss/dumate2api/releases) 下载
+`dumate2api-v<版本>.zip` 并解压。发行包已包含构建后的管理端、`playwright-core`、
+`login-helper/`、启动脚本和 `compose.yaml`，不需要重新构建前端。
+
+```powershell
+.\start.bat
+```
+
+macOS / Linux 使用 `./start.sh`。发行包不包含 `data/`，账号、密钥和日志仍在解压目录下的
+`data/` 中生成。公开入口仍只有 `9080`。
+
+### 2.3 Docker 启动（推荐）
 
 ```powershell
 Copy-Item .env.example .env
@@ -66,7 +80,7 @@ DUMATE_GATEWAY_PORT=9080
 
 然后访问 `http://<服务器IP>:9080`。公网部署应增加防火墙、TLS 反向代理与来源限制。
 
-### 2.3 本地开发启动
+### 2.4 本地开发启动
 
 ```powershell
 corepack enable
@@ -80,7 +94,7 @@ Windows 的 `start-dev.bat` 同时启动公开入口 `9080` 和内部模型网�
 
 `stable/` 快照已退役。旧快捷方式请改用托盘或启动脚本，无需迁移现有 `data/` 中的账号与密钥。
 
-### 2.4 端口一览
+### 2.5 端口一览
 
 | 端口 | 进程 | 说明 |
 |---|---|---|
@@ -349,7 +363,7 @@ Anthropic 协议接入 `http://127.0.0.1:9080`（裸路径 `/messages` 已支持
 node test/probe-oai.js      # 只打 OpenAI 协议，原始 SSE 打到终端
 node test/probe-anth.js     # 只打 Anthropic 协议
 node test/verify-ccswitch.js  # Codex / Claude / 裸路径 / 模型映射四条链路
-npm test                    # 完整离线测试（建议 Node.js 24）
+npm test                    # 完整离线测试（建议 Node.js 22.14+ 或 24）
 npm run test:smoke          # 在线冒烟测试（需网关在线）
 ```
 

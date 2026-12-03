@@ -79,10 +79,9 @@ let timer = null;
 // 一轮最多几个账号 × 2 秒。
 let abortFlag = false;
 
-const sleep = (ms) => ms <= 0 ? Promise.resolve() : new Promise((r) => {
-  const t = setTimeout(r, ms);
-  if (t.unref) t.unref();
-});
+// 账号/阶段间隔由 runOnce await，不能 unref；Node 22 下事件循环一空会提前
+// 退出，导致整轮签到静默中断。排程 timer 的 unref 语义不受影响。
+const sleep = (ms) => ms <= 0 ? Promise.resolve() : new Promise((r) => setTimeout(r, ms));
 
 // ── 纯函数（离线可测）────────────────────────────────────────────────────
 

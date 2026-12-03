@@ -57,6 +57,19 @@ Claude Code ──── Anthropic ────────┼──→ DuMate2A
 
 ## 快速开始
 
+**方式一：下载发行包**——[Releases](https://github.com/xmsssssss/dumate2api/releases) 中的
+`dumate2api-v<版本>.zip` 已包含构建后的管理端、`playwright-core`、`login-helper/` 与启动脚本。
+解压后只需要 Node.js 18+，不需要安装 pnpm 或重新构建前端：
+
+```bash
+unzip dumate2api-v2.1.0.zip && cd dumate2api-v2.1.0
+./start.sh
+```
+
+Windows 可运行 `start.bat`。发行包不包含 `data/`，首次启动仍会在当前目录创建运行时数据。
+
+**方式二：从源码启动**：
+
 ```powershell
 git clone <repo-url> && cd dumate2api
 pnpm install
@@ -465,7 +478,8 @@ start-dev.bat
 
 ## 测试与验证
 
-完整离线测试建议使用 Node.js 24；新增的前端工具测试需要 Node.js 支持直接加载 TypeScript。
+完整离线测试建议使用 Node.js 22.14+ 或 24；前端工具测试通过 `test/ts-module.js`
+兼容 Node 24 原生类型擦除与 Node 22 内置类型擦除回退。
 
 全部离线用例（单测 + verify 脚本）**不需要任何运行中的服务**：
 
@@ -490,6 +504,13 @@ node test/probe-oai.js / probe-anth.js    # 原始 SSE 探针（需网关在线�
 ```
 
 > `npm test` / `npm run test:smoke` 同样可用。全量跑偶有因并发负载/环境串扰失败的，**单跑复核——单跑绿就不是回归**。
+
+## 发行
+
+维护者执行 `pnpm release:package` 会生成 `release/dumate2api-v<版本>.zip` 与 `.sha256`。
+发行包保留当前 fork 的 `compose.yaml`、单端口 `9080` 部署和 `login-helper/`，排除 `data/`、
+`web/src`、测试与开发探针。推送 `v*` tag 时，GitHub Actions 会构建前端、运行离线回归、
+校验 ZIP 并创建 Release。
 
 ## 数据与凭证
 

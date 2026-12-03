@@ -115,6 +115,26 @@ test('exportZip：days 过滤只取近 N 天；空集产出合法空 ZIP', () =>
   assert.strictEqual(none.body.readUInt16LE(none.body.length - 22 + 10), 0);
 });
 
+test('buildZip 可执行位：传 mode 时中央目录带 Unix 权限，不传保持原行为', () => {
+  const la = freshModule();
+  const zip = la.buildZip([
+    { name: 'start.sh', data: Buffer.from('#!/bin/sh\necho hi\n'), mode: 0o755 },
+    { name: 'README.md', data: Buffer.from('plain\n') },
+  ]);
+  const eocdOff = zip.length - 22;
+  const cdOff = zip.readUInt32LE(eocdOff + 16);
+  assert.strictEqual(zip.readUInt16LE(cdOff + 4), 0x0314);
+  const ext = zip.readUInt32LE(cdOff + 38);
+  assert.strictEqual((ext >>> 16) & 0o777, 0o755);
+  assert.strictEqual(ext & 0x20, 0x20);
+
+  const nameLen = zip.readUInt16LE(cdOff + 28);
+  const cd2 = cdOff + 46 + nameLen;
+  assert.strictEqual(zip.readUInt32LE(cd2), 0x02014b50);
+  assert.strictEqual(zip.readUInt16LE(cd2 + 4), 20);
+  assert.strictEqual(zip.readUInt32LE(cd2 + 38), 0);
+});
+
 test('GET /export 路由：days 越界 400；合法天数回 ZIP 响应头 + 二进制体', () => {
   const dir = tmpDir();
   process.env.DUMATE_ADMIN_DATA = dir;

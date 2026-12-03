@@ -11,13 +11,13 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('path');
-const { pathToFileURL } = require('url');
+const { importTs } = require('../ts-module');
 
 const UTIL = path.join(__dirname, '..', '..', 'web', 'src', 'utils', 'lastError.ts');
 let u;
 
 test('加载 web/src/utils/lastError.ts', async () => {
-  u = await import(pathToFileURL(UTIL).href);
+  u = await importTs(UTIL);
   assert.equal(typeof u.isStale, 'function');
   // 老函数仍在（消费者依赖它们，不能因为加新函数把它们挪走）
   assert.equal(typeof u.relTime, 'function');

@@ -3,8 +3,8 @@
 // 出处：docs/WORKBUDDY-FUSION.md P2-9（hub：「每页 50、排序筛选作用于全量再切页、
 // 15 秒轮询数据没变不整表重画」）。
 //
-// 被测的是 `web/src/utils/paging.ts`，直接按路径 import——Node 24 的
-// **类型擦除**（type stripping）让 .ts 能被 require/import，不需要先构建。
+// 被测的是 `web/src/utils/paging.ts`，通过 test/ts-module.js 加载：Node 24
+// 使用原生类型擦除，Node 22 回退到内置 stripTypeScriptTypes，不需要先构建。
 // 这是刻意保留的能力：这些行为若只靠界面目测，回归会漂（分页边界尤其难看出来）。
 //
 // 锁的三条口径：
@@ -17,13 +17,13 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('path');
-const { pathToFileURL } = require('url');
+const { importTs } = require('../ts-module');
 
 const WEB_UTILS = path.join(__dirname, '..', '..', 'web', 'src', 'utils');
 let pg;
 
 test('加载 web/src/utils/paging.ts', async () => {
-  pg = await import(pathToFileURL(path.join(WEB_UTILS, 'paging.ts')).href);
+  pg = await importTs(path.join(WEB_UTILS, 'paging.ts'));
   assert.equal(typeof pg.pageSlice, 'function');
   assert.equal(typeof pg.sameSig, 'function');
 });

@@ -29,6 +29,25 @@
 - 手动粘贴的引导文案改准：原先写「全选复制所有 cookie」——DevTools 的 Cookie 表格
   不支持多选，且 `BDUSS` 是 HttpOnly 拿不到。改为「Network 面板找 Request Headers 的 Cookie 行」。
 
+## [2.1.0] - 2026-12-03
+
+> 吸收上游 v2.1.0 的发行与 Node 22 稳定性修复；继续保留本 fork 的单端口、登录助手和本地数据目录。
+
+### Added
+
+- **发行包**：`pnpm release:package` 生成可解压运行的 ZIP 与 SHA-256 校验文件；包内含已构建前端、
+  `playwright-core`、`login-helper/`、`compose.yaml` 和启动脚本，不包含 `data/`。
+- **自动发布**：推送 `v*` tag 后，GitHub Actions 构建、运行离线回归、校验产物并创建 Release。
+- **干净检出验证**：`test/verify-channel.js` 在没有历史请求时自动播种临时数据，CI 不再依赖本机 `data/`。
+
+### Fixed
+
+- **Node 22 定时器**：被 `await` 的签到、余额刷新和超时定时器不再 `unref`，避免事件循环清空后任务静默中断。
+- **Node 22 回归测试**：`.ts` 单测在 Node 22 使用内置类型擦除回退，不再因 `ERR_UNKNOWN_FILE_EXTENSION` 失败。
+- **WorkBuddy 时区测试**：6004 额度窗口墙钟按北京时间生成，UTC CI 下结果稳定。
+- **ZIP 权限**：发行包可写入 POSIX 可执行位；Windows 本机打包时 `.sh` 回退为 `0755`，`start.sh` 解压后可直接执行。
+- **Windows 发行包入口**：`start.bat` 改为调用 `start-dev.bat`，保持公开 `9080` 与内部 `18081` 的单端口部署拓扑。
+
 ## [2.0.0] - 2026-11-23
 
 > 合入上游 2.0.0。`stable/` 快照退役，fork 的单端口与数据挂载保持不变。
@@ -62,5 +81,6 @@
 五通道（搭子 / 千问办公 / TRAE Work / Qoder / WorkBuddy）+ 三协议网关，逐批落地记录见
 [docs/LANDING-ARCHIVE-2026-11.md](docs/LANDING-ARCHIVE-2026-11.md)。
 
-[Unreleased]: https://github.com/wearetheone777/dumate2api/compare/v2.0.0...HEAD
-[2.0.0]: https://github.com/wearetheone777/dumate2api/releases/tag/v2.0.0
+[Unreleased]: https://github.com/xmsssssss/dumate2api/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/xmsssssss/dumate2api/releases/tag/v2.1.0
+[2.0.0]: https://github.com/xmsssssss/dumate2api/releases/tag/v2.0.0
