@@ -89,9 +89,10 @@ const state = {
 let timer = null;
 let abortFlag = false;
 
-// 账号间隔由 runOnce await，不能 unref；Node 22 下事件循环一空会提前退出，
-// 导致整轮签到静默中断。排程 timer 的 unref 语义不受影响。
-const sleep = (ms) => ms <= 0 ? Promise.resolve() : new Promise((r) => setTimeout(r, ms));
+// **不能 unref**：这个 sleep 被 runOnce 的账号间间隔 await。unref 的定时器
+// 不阻止进程退出——事件循环一空（CLI 跑 checkin、node --test 子进程）进程
+// 直接退，await 的 promise 永不 settle，整轮签到静默中断（Node 22 实测）。
+const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 
 // ── 纯函数（离线可测）────────────────────────────────────────────────────
 

@@ -62,7 +62,8 @@ Claude Code ──── Anthropic ────────┼──→ DuMate2A
 解压后只需要 Node.js 18+，不需要安装 pnpm 或重新构建前端：
 
 ```bash
-unzip dumate2api-v2.1.0.zip && cd dumate2api-v2.1.0
+unzip dumate2api-v2.2.0.zip && cd dumate2api-v2.2.0
+sha256sum -c dumate2api-v2.2.0.zip.sha256
 ./start.sh
 ```
 
@@ -375,6 +376,12 @@ pnpm --dir web run build
 
 也可以用 npm：在项目根目录执行 `npm install`，再执行 `npm --prefix web install` 和 `npm --prefix web run build`。同一份检出请选定一种包管理器，不要混用锁文件。
 
+只调前端布局时可使用假数据模式，不需要启动后端：
+
+```powershell
+pnpm --dir web run dev:mock
+```
+
 终端一启动内部模型网关：
 
 ```powershell
@@ -510,7 +517,8 @@ node test/probe-oai.js / probe-anth.js    # 原始 SSE 探针（需网关在线�
 维护者执行 `pnpm release:package` 会生成 `release/dumate2api-v<版本>.zip` 与 `.sha256`。
 发行包保留当前 fork 的 `compose.yaml`、单端口 `9080` 部署和 `login-helper/`，排除 `data/`、
 `web/src`、测试与开发探针。推送 `v*` tag 时，GitHub Actions 会构建前端、运行离线回归、
-校验 ZIP 并创建 Release。
+校验 ZIP 并创建 Release。打包脚本还会检查 `web/dist` 是否比 `web/src` 新；过期时给出警告，
+避免把旧前端带进发行包。
 
 ## 数据与凭证
 

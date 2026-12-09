@@ -28,7 +28,7 @@
         <a-col :xs="12" :sm="12" :xl="5">
           <a-card :bordered="false" class="h-full">
             <a-statistic title="账号总数" :value="twSummary?.total ?? '—'">
-              <template #suffix><span class="text-sm text-slate-400">个</span></template>
+              <template v-if="twSummary?.total != null" #suffix><span class="text-sm text-slate-400">个</span></template>
             </a-statistic>
             <div class="text-xs text-slate-500 mt-2">
               <template v-if="twSummary">今日已签 {{ twSummary.checkedIn }} 个</template>
@@ -39,7 +39,7 @@
         <a-col :xs="12" :sm="12" :xl="5">
           <a-card :bordered="false" class="h-full">
             <a-statistic title="有效期内" :value="twSummary?.valid ?? '—'" value-style="color:var(--lab-ok)">
-              <template #suffix><span class="text-sm text-slate-400">个</span></template>
+              <template v-if="twSummary?.valid != null" #suffix><span class="text-sm text-slate-400">个</span></template>
             </a-statistic>
             <div class="text-xs text-slate-500 mt-2">
               <template v-if="twSummary">
@@ -90,49 +90,12 @@
         </a-col>
       </a-row>
 
-      <!-- 即将过期的积分明细。只在真有风险时出现——空的时候整块不显示，
-           免得每次进仪表盘都看到一张「暂无」的卡。 -->
-      <a-card
-        v-if="twExpiring.length"
-        title="即将过期的积分"
-        :bordered="false"
-        class="mt-4"
-      >
-        <template #extra>
-          <span class="text-xs text-slate-500">{{ twExpiringPoints == null ? "额度查询失败，无法判断临期积分" : `7 天内到期 · 合计 ${fmt(twExpiringPoints)}` }}</span>
-        </template>
-        <a-table
-          :size="tableSize()"
-          :pagination="false"
-          :data-source="twExpiring"
-          :columns="expiringColumns"
-          row-key="key"
-          :sticky="{ offsetHeader: 58 }"
-        >
-          <template #bodyCell="{ column, record }">
-            <template v-if="column.key === 'account'">
-              <span class="text-xs">{{ record.account }}</span>
-            </template>
-            <template v-else-if="column.key === 'name'">
-              <a-tag :color="remainColor(record.expireAt)">{{ record.name }}</a-tag>
-            </template>
-            <template v-else-if="column.key === 'remain'">
-              <span class="font-medium text-amber-700 num">{{ fmt(record.remain) }}</span>
-              <span v-if="record.limit" class="text-xs text-slate-500 ml-1">/ {{ fmt(record.limit) }}</span>
-            </template>
-            <template v-else-if="column.key === 'expireAt'">
-              <span class="text-xs">{{ fmtTime(record.expireAt) }}</span>
-            </template>
-            <template v-else-if="column.key === 'daysLeft'">
-              <a-tag :color="remainColor(record.expireAt)">{{ remainText(record.expireAt) }}</a-tag>
-            </template>
-          </template>
-        </a-table>
-        <div class="text-xs text-slate-500 mt-2">
-          这些积分包到期即作废（签到奖励与月度赠送按各自有效期，不累积）。
-          已用完的包不计入——到期不构成损失。
-        </div>
-      </a-card>
+      <!-- 即将过期的积分明细：五通道共用同一张卡（2026-12-07 统一） -->
+      <ExpiringPointsCard
+        :rows="twExpiringRows"
+        window-label="7 天内到期"
+        hint="这些积分包到期即作废（签到奖励与月度赠送按各自有效期，不累积）。已用完的包不计入——到期不构成损失。"
+      />
 
       <a-row :gutter="[16, 16]">
         <a-col :xs="24" :lg="17">
@@ -386,7 +349,7 @@
         <a-col :xs="12" :sm="12" :lg="8" :xl="4">
           <a-card :bordered="false" class="h-full">
             <a-statistic title="账号总数" :value="wbSummary?.total ?? '—'">
-              <template #suffix><span class="text-sm text-slate-400">个</span></template>
+              <template v-if="wbSummary?.total != null" #suffix><span class="text-sm text-slate-400">个</span></template>
             </a-statistic>
             <div class="text-xs text-slate-500 mt-2">
               <template v-if="wbSummary">启用 {{ wbSummary.enabled }} 个</template>
@@ -428,7 +391,7 @@
         <a-col :xs="12" :sm="12" :lg="8" :xl="4">
           <a-card :bordered="false" class="h-full">
             <a-statistic title="今日请求" :value="usage?.cards.today.requests ?? '—'">
-              <template #suffix><span class="text-sm text-slate-400">次</span></template>
+              <template v-if="usage?.cards.today.requests != null" #suffix><span class="text-sm text-slate-400">次</span></template>
             </a-statistic>
             <div class="text-xs text-slate-500 mt-2">
               <template v-if="usage"><span class="num">{{ usage.cards.today.tokens }}</span> Token</template>
@@ -451,7 +414,7 @@
               :value="wbSummary?.refreshExpired ?? '—'"
               :value-style="(wbSummary?.refreshExpired ?? 0) > 0 ? 'color:var(--lab-warn)' : ''"
             >
-              <template #suffix><span class="text-sm text-slate-400">个</span></template>
+              <template v-if="wbSummary?.refreshExpired != null" #suffix><span class="text-sm text-slate-400">个</span></template>
             </a-statistic>
             <div class="text-xs text-slate-500 mt-2">
               过期账号无法自动续期，需重新登录
@@ -463,54 +426,12 @@
       <!-- 即将到期的套餐包明细（与 TRAE/千问同一张表结构）。只在真有风险时
            出现——空的时候整块不显示。已用完的包不计入（到期不构成损失），
            与指标卡同一判据，两处数字必须相等。 -->
-      <a-card
-        v-if="wbExpiringRows.length"
-        title="即将过期的积分"
-        :bordered="false"
-        class="mt-4"
-      >
-        <template #extra>
-          <span class="text-xs text-slate-500">7 天内到期 · 合计 {{ fmt(wbExpiring.amount) }}</span>
-        </template>
-        <a-table
-          :size="tableSize()"
-          :pagination="false"
-          :data-source="wbExpiringShown"
-          :columns="expiringColumns"
-          row-key="key"
-          :sticky="{ offsetHeader: 58 }"
-        >
-          <template #bodyCell="{ column, record }">
-            <template v-if="column.key === 'account'">
-              <span class="text-xs">{{ record.account }}</span>
-            </template>
-            <template v-else-if="column.key === 'name'">
-              <a-tag :color="remainColor(record.expireAt)">{{ record.name }}</a-tag>
-            </template>
-            <template v-else-if="column.key === 'remain'">
-              <span class="font-medium text-amber-700 num">{{ fmt(record.remain) }}</span>
-              <span v-if="record.limit" class="text-xs text-slate-500 ml-1">/ {{ fmt(record.limit) }}</span>
-            </template>
-            <template v-else-if="column.key === 'expireAt'">
-              <span class="text-xs">{{ fmtTime(record.expireAt) }}</span>
-            </template>
-            <template v-else-if="column.key === 'daysLeft'">
-              <a-tag :color="remainColor(record.expireAt)">{{ remainText(record.expireAt) }}</a-tag>
-            </template>
-          </template>
-        </a-table>
-        <!-- 29 个包时整表会把趋势/状态挤出一屏（与搭子同一经验）。
-             默认只露最先到期的 8 行，其余展开——数据不少给，只是别占满首屏 -->
-        <div v-if="wbExpiringRows.length > DASH_EXPIRING_PREVIEW" class="mt-2">
-          <a-button size="small" type="link" class="!px-0" :aria-expanded="wbExpiringExpanded" @click="wbExpiringExpanded = !wbExpiringExpanded">
-            {{ wbExpiringExpanded ? '收起' : `展开全部 ${wbExpiringRows.length} 行` }}
-          </a-button>
-        </div>
-        <div class="text-xs text-slate-500 mt-2">
-          这些套餐包到期即作废（按各包 CycleEndTime，不累积）。已用完的包不计入——到期不构成损失。
-          国内 CLI 对话当前不实时扣套餐，因此「剩余」反映的是账单侧读数。
-        </div>
-      </a-card>
+      <!-- 即将过期的积分明细：五通道共用同一张卡（2026-12-07 统一） -->
+      <ExpiringPointsCard
+        :rows="wbExpiringUnified"
+        window-label="7 天内到期"
+        hint="这些套餐包到期即作废（按各包 CycleEndTime，不累积）。已用完的包不计入——到期不构成损失。国内 CLI 对话当前不实时扣套餐，因此「剩余」反映的是账单侧读数。"
+      />
 
       <!-- 趋势 + 上游状态。与 TRAE/Qoder 同一布局（左趋势右状态），
            三条直连通道并排看时位置一致才不会找不着。 -->
@@ -625,7 +546,7 @@
         <a-col :xs="12" :sm="12" :lg="8" :xl="4">
           <a-card :bordered="false" class="h-full">
             <a-statistic title="账号总数" :value="qdSummary?.total ?? '—'">
-              <template #suffix><span class="text-sm text-slate-400">个</span></template>
+              <template v-if="qdSummary?.total != null" #suffix><span class="text-sm text-slate-400">个</span></template>
             </a-statistic>
             <div class="text-xs text-slate-500 mt-2">
               <template v-if="qdSummary">启用 {{ qdSummary.enabled }} 个</template>
@@ -636,9 +557,33 @@
         <a-col :xs="12" :sm="12" :lg="8" :xl="4">
           <a-card :bordered="false" class="h-full">
             <a-statistic title="有效期内" :value="qdValid ?? '—'">
-              <template #suffix><span class="text-sm text-slate-400">个</span></template>
+              <template v-if="qdValid != null" #suffix><span class="text-sm text-slate-400">个</span></template>
             </a-statistic>
             <div class="text-xs text-slate-500 mt-2">凭证可用</div>
+          </a-card>
+        </a-col>
+        <!-- 位置与其它通道对齐：紧跟「有效期内」（TRAE / 千问 / 搭子都是
+             账号→有效期内→即将过期→余额→今日请求）。口径说明放底部明细卡，
+             这张卡副标题只留「几个批次、最近多久」——与其它通道同句式。 -->
+        <a-col :xs="12" :sm="12" :lg="8" :xl="4">
+          <a-card :bordered="false" class="h-full">
+            <a-statistic
+              title="即将过期积分"
+              :value="qdCreditsSummary?.expiringAmount ?? '—'"
+              :precision="smartPrecision(qdCreditsSummary?.expiringAmount)"
+              :value-style="(qdCreditsSummary?.expiringAmount ?? 0) > 0 ? 'color:var(--lab-warn)' : ''"
+            />
+            <div class="text-xs text-slate-500 mt-2">
+              <template v-if="qdCreditsSummary?.expiringCount">
+                {{ qdCreditsSummary.expiringCount }} 个批次 7 天内到期
+                <template v-if="qdExpiringNearest">· 最近{{ remainText(qdExpiringNearest) }}</template>
+                <!-- 仅在余额查询失败、回落领取额口径时标注；正常（推算剩余）
+                     不挂口径术语，与其它通道的副标题同句式 -->
+                <template v-if="qdCreditsSummary.expiringEstimated === false">· 领取额口径</template>
+              </template>
+              <template v-else-if="qdCreditsSummary">7 天内无到期积分</template>
+              <span v-else>—</span>
+            </div>
           </a-card>
         </a-col>
         <a-col :xs="12" :sm="12" :lg="8" :xl="4">
@@ -659,27 +604,8 @@
         </a-col>
         <a-col :xs="12" :sm="12" :lg="8" :xl="4">
           <a-card :bordered="false" class="h-full">
-            <a-statistic
-              title="即将过期积分"
-              :value="qdCreditsSummary?.expiringAmount ?? '—'"
-              :precision="smartPrecision(qdCreditsSummary?.expiringAmount)"
-              :value-style="(qdCreditsSummary?.expiringAmount ?? 0) > 0 ? 'color:var(--lab-warn)' : ''"
-            />
-            <div class="text-xs text-slate-500 mt-2">
-              <template v-if="qdCreditsSummary?.expiringCount">
-                {{ qdCreditsSummary.expiringCount }} 个批次 7 天内到期
-                · 最近{{ remainText(qdExpiringNearest) }}
-                · {{ qdCreditsSummary.expiringEstimated === false ? '领取额口径' : '按消耗推算剩余' }}
-              </template>
-              <template v-else-if="qdCreditsSummary">暂无即将过期</template>
-              <span v-else>—</span>
-            </div>
-          </a-card>
-        </a-col>
-        <a-col :xs="12" :sm="12" :lg="8" :xl="4">
-          <a-card :bordered="false" class="h-full">
             <a-statistic title="今日请求" :value="qdToday?.requests ?? '—'">
-              <template #suffix><span class="text-sm text-slate-400">次</span></template>
+              <template v-if="qdToday?.requests != null" #suffix><span class="text-sm text-slate-400">次</span></template>
             </a-statistic>
             <div class="text-xs text-slate-500 mt-2">
               <template v-if="qdToday"><span class="num">{{ qdToday.tokens }}</span> Token</template>
@@ -689,121 +615,16 @@
         </a-col>
       </a-row>
 
-      <!-- 积分到期分布（P2-18）：按到期日聚合「哪天会一口气作废多少」。
-           明细里看不出的真风险（如「明天同时作废 300」）只有聚合后可见。
-           dailyNeed = 推算剩余 ÷ 剩余天数，把「快过期」变成「每天要用 X 才不亏」。 -->
-      <a-card
-        v-if="qdExpiryDist.length"
-        title="积分到期分布"
-        :bordered="false"
-        class="mt-4"
-      >
-        <template #extra>
-          <span class="text-xs text-slate-500">
-            {{ qdExpiryDist.length }} 个到期日 ·
-            共 {{ fmt(qdExpiryDistRemaining) }}（推算剩余）
-          </span>
-        </template>
-        <a-table
-          :size="tableSize()"
-          :pagination="false"
-          :data-source="qdExpiryDist"
-          :columns="qdExpiryColumns"
-          row-key="date"
-        >
-          <template #bodyCell="{ column, record }">
-            <template v-if="column.key === 'date'">
-              <span class="text-xs">{{ record.date }}</span>
-              <a-tag v-if="record.warn" :color="warnColor(record.warn)" class="ml-1">
-                {{ record.daysLeft === 0 ? '今天到期' : `${record.daysLeft} 天后` }}
-              </a-tag>
-            </template>
-            <template v-else-if="column.key === 'remaining'">
-              <span class="font-medium num" :class="record.remaining > 0 ? 'text-amber-700' : 'text-slate-500'">
-                {{ fmt(record.remaining) }}
-              </span>
-            </template>
-            <template v-else-if="column.key === 'amounts'">
-              <span class="num text-slate-400">{{ fmt(record.amounts) }}</span>
-            </template>
-            <template v-else-if="column.key === 'dailyNeed'">
-              <span class="num" :class="record.warn ? 'text-orange-600' : 'text-slate-500'">
-                {{ record.remaining > 0 ? fmt(record.dailyNeed) : '—' }}
-              </span>
-            </template>
-            <template v-else-if="column.key === 'accounts'">
-              <span class="text-xs text-slate-500">{{ record.accountCount }} 个号 · {{ record.grantCount }} 批</span>
-            </template>
-          </template>
-        </a-table>
-        <div class="text-xs text-slate-500 mt-2">
-          「日均需耗量」= 推算剩余 ÷ 剩余天数（今天到期按 1 天算）——
-          每天至少要用掉这么多，这批才不算白领。<b>余额为 0 的批次不报警</b>：
-          按消耗顺序已经用完了，到期即自然作废，没有浪费。
-        </div>
-      </a-card>
-
-      <!-- 积分过期明细。
-           Qoder 的积分是**签到领的、30 天后作废**（与千问的月度额度按
-           valid_to 刷新、搭子按有效期都不同）。上游没有逐批余额接口，
-           这里用本地账本的领取记录 + 上游总余额做「先领先扣」推算——
-           estimatedRemaining 是推算剩余（可用读数），amount 是领取额
-           （对照口径，不随消耗变）。 -->
-      <a-card
-        v-if="qdGrants.length"
-        title="积分过期明细"
-        :bordered="false"
-        class="mt-4"
-      >
-        <template #extra>
-          <span class="text-xs text-slate-500">
-            {{ qdGrantsWindowDays }} 天内到期 · {{ qdGrants.length }} 个批次 ·
-            推算剩余合计 {{ qdGrantsEstTotal == null ? '—' : fmt(qdGrantsEstTotal) }}
-          </span>
-        </template>
-        <a-table
-          :size="tableSize()"
-          :pagination="false"
-          :data-source="qdGrants"
-          :columns="qdGrantColumns"
-          row-key="grantId"
-          :sticky="{ offsetHeader: 58 }"
-        >
-          <template #bodyCell="{ column, record }">
-            <template v-if="column.key === 'account'">
-              <span class="text-xs">{{ record.accountName || '—' }}</span>
-            </template>
-            <template v-else-if="column.key === 'estimatedRemaining'">
-              <!-- 推算剩余：先领先扣模拟。null = 余额没查到，不是 0 -->
-              <span class="font-medium num" :class="record.estimatedRemaining > 0 ? 'text-amber-700' : 'text-slate-500'">
-                {{ record.estimatedRemaining == null ? '—' : fmt(record.estimatedRemaining) }}
-              </span>
-            </template>
-            <template v-else-if="column.key === 'amount'">
-              <!-- 领取额仅作对照：这批当初领了多少，不随消耗变 -->
-              <span class="num text-slate-400">{{ fmt(record.amount) }}</span>
-            </template>
-            <template v-else-if="column.key === 'grantedAt'">
-              <span class="text-xs">{{ fmtTime(record.grantedAt) }}</span>
-            </template>
-            <template v-else-if="column.key === 'expiresAt'">
-              <span class="text-xs">{{ fmtTime(record.expiresAt) }}</span>
-            </template>
-            <template v-else-if="column.key === 'daysLeft'">
-              <a-tag :color="remainColor(record.expiresAt)">
-                {{ remainText(record.expiresAt) }}
-              </a-tag>
-            </template>
-          </template>
-        </a-table>
-        <div class="text-xs text-slate-500 mt-2">
-          Qoder 的签到积分<b>领取后 30 天作废</b>（每日 10:00 UTC+8 刷新领取资格）。
-          <b>「推算剩余」按先领先扣模拟</b>——上游按总池扣费不按批次扣，把上游
-          权威总余额从最新批次往回分配（与消耗顺序一致）得每批还剩多少；
-          「领取额」是这批领到的数量，仅作对照。推算为 0 的批次已经按消耗顺序用完，
-          到期即自然作废，不会浪费余额。
-        </div>
-      </a-card>
+      <!-- 即将过期的积分明细：五通道共用同一张卡（2026-12-07 统一）。
+           Qoder 的积分是签到领的、30 天后作废；上游没有逐批余额接口，
+           estimatedRemaining 是先领先扣推算的剩余（拿不到时为 null，如实 —）。
+           原先的「积分到期分布」「积分过期明细」两张卡并入这张——
+           按「账号 × 到期日」聚合后，「哪天一口气作废多少」仍然一眼可见。 -->
+      <ExpiringPointsCard
+        :rows="qdExpiringUnified"
+        :window-label="`${qdGrantsWindowDays} 天内到期`"
+        hint="Qoder 的签到积分领取后 30 天作废（每日 10:00 UTC+8 刷新领取资格）。「将作废」为按先领先扣推算的剩余；推算为 0 的批次已按消耗顺序用完，到期不构成损失。"
+      />
 
       <a-alert
         v-if="qdSummary && qdSummary.refreshExpired > 0"
@@ -961,6 +782,12 @@
     <!-- ============ 千问办公：积分卡片。它是另一套账——不消耗搭子积分、不进账号池，
          所以整块替换而不是与搭子的指标卡混排。 ============ -->
     <template v-else-if="isQw">
+      <a-alert v-if="qwNotice && !loading" type="warning" show-icon :message="`积分数据取不到：${qwNotice}`">
+        <!-- 只读告警不够：凭证失效时唯一的出路是重新登录，给个直达入口 -->
+        <template v-if="qwNeedsRelogin" #action>
+          <a-button size="small" @click="goQwRelogin">去重新登录</a-button>
+        </template>
+      </a-alert>
       <!-- 顶部指标卡：口径与搭子/TRAE 对齐（账号总数 / 有效期内 / 即将过期 /
            积分余额）。千问独有的三池放在下面，不塞进这一排——否则切通道时
            这排数字的含义会变。 -->
@@ -968,7 +795,7 @@
         <a-col :xs="12" :sm="12" :xl="5">
           <a-card :bordered="false" class="h-full">
             <a-statistic title="账号总数" :value="qwSummary?.total ?? '—'">
-              <template #suffix><span class="text-sm text-slate-400">个</span></template>
+              <template v-if="qwSummary?.total != null" #suffix><span class="text-sm text-slate-400">个</span></template>
             </a-statistic>
             <div class="text-xs text-slate-500 mt-2">
               <template v-if="qwSummary">
@@ -981,7 +808,7 @@
         <a-col :xs="12" :sm="12" :xl="5">
           <a-card :bordered="false" class="h-full">
             <a-statistic title="有效期内" :value="qwSummary?.valid ?? '—'" value-style="color:var(--lab-ok)">
-              <template #suffix><span class="text-sm text-slate-400">个</span></template>
+              <template v-if="qwSummary?.valid != null" #suffix><span class="text-sm text-slate-400">个</span></template>
             </a-statistic>
             <div class="text-xs text-slate-500 mt-2">
               <!-- 千问没有订阅到期日（免费版无 next_due_date），所以这里的
@@ -1002,7 +829,7 @@
             <div class="text-xs text-slate-500 mt-2">
               <template v-if="qwSummary?.expiringSoon">
                 {{ qwSummary.expiringSoon }} 个账号有到期积分
-                <template v-if="qwExpiringRows.length">· 最近{{ remainText(qwExpiringRows[0].expireAt) }}</template>
+                <template v-if="qwExpiringRows.length">· 最近{{ remainText(qwExpiringRows[0].latest) }}</template>
               </template>
               <template v-else-if="qwSummary">暂无即将过期</template>
               <span v-else>—</span>
@@ -1031,52 +858,16 @@
         </a-col>
       </a-row>
 
-      <!-- 即将过期的积分明细。只在真有风险时出现——空的时候不显示，
-           免得每次进仪表盘都看到一张「暂无」的卡。
+      <!-- 即将过期的积分明细：五通道共用同一张卡（2026-12-07 统一）。
            数据来源是各账号的 expiringSoon（上游自己点名会作废的钱包）。
            注意**不要用 active_wallets 的 valid_to** 渲染这里：那是月度额度的
            刷新时刻（实测月初），不是损失。 -->
-      <a-card
-        v-if="qwExpiringRows.length"
-        title="即将过期的积分"
-        :bordered="false"
-        class="mt-4"
-      >
-        <template #extra>
-          <span class="text-xs text-slate-500">
-            {{ qwExpiringRows.length }} 笔 · 合计 {{ fmtQw(qwSummary?.expiringSoonPoints ?? 0) }}
-          </span>
-        </template>
-        <a-table
-          :size="tableSize()"
-          :pagination="false"
-          :data-source="qwExpiringRows"
-          :columns="expiringColumns"
-          row-key="key"
-          :sticky="{ offsetHeader: 58 }"
-        >
-          <template #bodyCell="{ column, record }">
-            <template v-if="column.key === 'account'">
-              <span class="text-xs">{{ record.account }}</span>
-            </template>
-            <template v-else-if="column.key === 'name'">
-              <a-tag :color="remainColor(record.expireAt)">{{ record.name }}</a-tag>
-            </template>
-            <template v-else-if="column.key === 'remain'">
-              <span class="font-medium text-amber-700 num">{{ fmtQw(record.remain) }}</span>
-            </template>
-            <template v-else-if="column.key === 'expireAt'">
-              <span class="text-xs">{{ fmtTime(record.expireAt) }}</span>
-            </template>
-            <template v-else-if="column.key === 'daysLeft'">
-              <a-tag :color="remainColor(record.expireAt)">{{ remainText(record.expireAt) }}</a-tag>
-            </template>
-          </template>
-        </a-table>
-        <div class="text-xs text-slate-500 mt-2">
-          这些是上游标记「即将过期」的付费积分，到期即作废。
-        </div>
-      </a-card>
+      <ExpiringPointsCard
+        :rows="qwExpiringRows"
+        window-label="即将到期"
+        :format="fmtQw"
+        hint="这些是上游标记「即将过期」的付费积分，到期即作废。"
+      />
 
       <!-- 两个池子平级展示：月度（订阅套餐）与长期（充值赠送）性质不同，
            不能合并成一张卡。**余额是全账号合计**——与顶部「积分余额」同源。
@@ -1087,7 +878,7 @@
         <a-col v-for="w in qwWallets" :key="w.id" :xs="12" :sm="12" :lg="6" :xl="6">
           <a-card :bordered="false" class="h-full">
             <a-statistic :title="w.label" :value="w.balance ?? '—'" :precision="smartPrecision(w.balance, 4)">
-              <template #suffix><span class="text-sm text-slate-400">积分</span></template>
+              <template v-if="w.balance != null" #suffix><span class="text-sm text-slate-400">积分</span></template>
             </a-statistic>
             <div class="text-xs text-slate-500 mt-2">
               <a-tag color="orange" class="mr-1">付费</a-tag>
@@ -1130,9 +921,9 @@
 
         <a-col :xs="12" :sm="12" :lg="6" :xl="6">
           <a-card :bordered="false" class="h-full">
-            <a-statistic title="经本网关消耗" :value="qw?.today.total ?? '—'" :precision="smartPrecision(qw?.today.total, 4)" />
+            <a-statistic title="经本网关消耗" :value="qw?.today?.total ?? '—'" :precision="smartPrecision(qw?.today?.total, 4)" />
             <div class="text-xs text-slate-500 mt-2">
-              <template v-if="qw">
+              <template v-if="qw?.today">
                 <a-tag :color="(qw.today.total ?? 0) > 0 ? 'orange' : 'green'" class="mr-1">
                   {{ (qw.today.total ?? 0) > 0 ? '已扣费' : '未扣费' }}
                 </a-tag>
@@ -1140,7 +931,7 @@
               </template>
               <span v-else>—</span>
             </div>
-            <div v-if="qw?.today.scope === 'gateway'" class="text-xs text-slate-500 mt-1">
+            <div v-if="qw?.today?.scope === 'gateway'" class="text-xs text-slate-500 mt-1">
               仅统计经本网关的请求（唯一有实测依据的消耗口径）；
               客户端/网页里的对话不计入
             </div>
@@ -1316,8 +1107,10 @@
         </template>
         <a-row :gutter="[16, 16]" class="mb-3">
           <a-col :xs="24" :sm="12" :lg="6">
-            <a-statistic title="今日消耗（经网关）" :value="fmtQw(qw?.today.total ?? 0)" />
-            <div class="text-xs text-slate-500 mt-1">{{ qw?.today.requests ?? 0 }} 次请求</div>
+            <!-- 与上方「经本网关消耗」卡是同一个量：那边取不到显示 —，这里也得是 —。
+                 写 ?? 0 会把「不知道」说成「今天没花钱」（项目口径：未知不等于 0） -->
+            <a-statistic title="今日消耗（经网关）" :value="qw?.today ? fmtQw(qw.today.total ?? 0) : '—'" />
+            <div class="text-xs text-slate-500 mt-1">{{ qw?.today ? `${qw.today.requests} 次请求` : '—' }}</div>
           </a-col>
           <a-col :xs="24" :lg="18">
             <div class="text-xs text-slate-500 leading-relaxed">
@@ -1481,7 +1274,7 @@
       <a-col :xs="12" :sm="12" :xl="5">
         <a-card :bordered="false" class="h-full">
           <a-statistic title="账号总数" :value="dash?.summary.total ?? '—'">
-            <template #suffix><span class="text-sm text-slate-400">个</span></template>
+            <template v-if="dash?.summary.total != null" #suffix><span class="text-sm text-slate-400">个</span></template>
           </a-statistic>
           <div class="text-xs text-slate-500 mt-2">
             <template v-if="dash">
@@ -1495,7 +1288,7 @@
       <a-col :xs="12" :sm="12" :xl="5">
         <a-card :bordered="false" class="h-full">
           <a-statistic title="有效期内" :value="dash?.summary.valid ?? '—'" value-style="color:var(--lab-ok)">
-            <template #suffix><span class="text-sm text-slate-400">个</span></template>
+            <template v-if="dash?.summary.valid != null" #suffix><span class="text-sm text-slate-400">个</span></template>
           </a-statistic>
           <div class="text-xs text-slate-500 mt-2">
             <template v-if="dash">
@@ -1553,59 +1346,14 @@
       </a-col>
     </a-row>
 
-    <!-- 即将过期的积分明细。只在真有风险时出现——空的时候整块不显示，
-         免得每次进仪表盘都看到一张「暂无」的卡。
+    <!-- 即将过期的积分明细：五通道共用同一张卡（2026-12-07 统一）。
          按「账号 × 到期日」聚合而不是逐个包：实测单账号 105 个包、32 个
          同一天到期，逐包列出来是一屏噪音，而真正要回答的是「哪天损失多少」。 -->
-    <a-card
-      v-if="dashExpiringRows.length"
-      title="即将过期的积分"
-      :bordered="false"
-      class="mt-4"
-    >
-      <template #extra>
-        <span class="text-xs text-slate-500">
-          {{ dash?.summary.expiring_days }} 天内到期 · 合计 {{ fmt(dash?.summary.expiring_points ?? null) }}
-          <span v-if="dash?.summary.expiring_points == null" class="text-slate-400">（未提供金额）</span>
-        </span>
-      </template>
-      <a-table
-        :size="tableSize()"
-        :pagination="false"
-        :data-source="dashExpiringShown"
-        :columns="dashExpiringColumns"
-        row-key="key"
-        :sticky="{ offsetHeader: 58 }"
-      >
-        <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'account'">
-            <span class="text-xs">{{ record.account }}</span>
-          </template>
-          <template v-else-if="column.key === 'date'">
-            <span class="text-xs">{{ record.date }}</span>
-          </template>
-          <template v-else-if="column.key === 'points'">
-            <span class="font-medium text-amber-700 num">{{ fmt(record.points) }}</span>
-            <span class="text-xs text-slate-400 ml-1">（{{ record.count }} 个包）</span>
-          </template>
-          <template v-else-if="column.key === 'sources'">
-            <a-tag v-for="s in record.sources" :key="s" class="mr-1">{{ sourceText(s) }}</a-tag>
-          </template>
-          <template v-else-if="column.key === 'daysLeft'">
-            <a-tag :color="remainColor(record.latest)">{{ remainText(record.latest) }}</a-tag>
-          </template>
-        </template>
-      </a-table>
-      <div v-if="dashExpiringRows.length > DASH_EXPIRING_PREVIEW" class="mt-2">
-        <a-button size="small" type="link" class="!px-0" :aria-expanded="expiringExpanded" @click="expiringExpanded = !expiringExpanded">
-          {{ expiringExpanded ? '收起' : `展开全部 ${dashExpiringRows.length} 行` }}
-        </a-button>
-      </div>
-      <div class="text-xs text-slate-500 mt-2">
-        这些积分包到期即作废（签到赠送、成长计划奖励按各自有效期，不累积）。
-        已用完的包不计入——到期不构成损失。
-      </div>
-    </a-card>
+    <ExpiringPointsCard
+      :rows="dashExpiringRows"
+      :window-label="`${dash?.summary.expiring_days ?? 30} 天内到期`"
+      hint="这些积分包到期即作废（签到赠送、成长计划奖励按各自有效期，不累积）。已用完的包不计入——到期不构成损失。"
+    />
 
     <!-- 趋势 + 上游状态 -->
     <a-row :gutter="[16, 16]">
@@ -1649,12 +1397,11 @@
               </template>
               <span v-else class="text-slate-400">—</span>
             </a-descriptions-item>
-            <a-descriptions-item label="模型入口">
+            <a-descriptions-item label="本地代理">
               <a-tag :color="status?.gateway.online ? 'green' : 'red'">
                 {{ status?.gateway.online ? '在线' : '离线' }}
               </a-tag>
-              <!-- 容器内的 18081 不对外发布；用户能访问的是管理端公开端口。 -->
-              <span class="text-xs text-slate-400 ml-1">:{{ status?.admin.port ?? 9080 }}</span>
+              <span class="text-xs text-slate-400 ml-1">:{{ status?.gateway.port ?? 9080 }}</span>
             </a-descriptions-item>
             <a-descriptions-item label="上游端口">
               {{ status?.upstream.port ?? '—' }}
@@ -1776,9 +1523,12 @@ import PageHeader from '@/components/PageHeader.vue'
 import TodayUsageCard from '@/components/TodayUsageCard.vue'
 import McpAccessCard from '@/components/McpAccessCard.vue'
 import ChannelBalanceCard from '@/components/ChannelBalanceCard.vue'
+// 五通道共用的「即将过期的积分」卡片（2026-12-07 统一）
+import ExpiringPointsCard from '@/components/ExpiringPointsCard.vue'
+import { groupExpiringRows, type ExpiringRow, type RawExpiringItem } from '@/utils/expiring'
 import { channelStore, isTraework, isQwenwork, isQoder, isWorkBuddy } from '@/stores/channel'
 import { isAdmin } from '@/stores/auth'
-import { qoderApi, type QoderDashboardAccount, type QoderCreditRow, type QoderGrant, type QoderGrantExpiryDay } from '@/api/qoder'
+import { qoderApi, type QoderDashboardAccount, type QoderCreditRow, type QoderGrant } from '@/api/qoder'
 import { qwenworkApi, type QwCredits, type QwDailyRow, type QwAccount, type QwCreditRecord, type QwAccountsSummary } from '@/api/qwenwork'
 import { lastErrorFresh, errorWhen, relTime } from '@/utils/lastError'
 import { remainText, remainColor } from '@/utils/remain'
@@ -1927,44 +1677,27 @@ const wbExpiring = computed(() => {
   }
   return { amount, count, nearest }
 })
-// 临期套餐包摊平成行（与 TRAE/千问共用 expiringColumns 的表结构）。
-// 判据与 wbExpiring 逐字相同（7 天窗口 + 未到期 + remain>0），
-// 两个数字必须相等——两处各写一份判据迟早漂移。
-const wbExpiringRows = computed(() => {
-  if (!wbCreditsLoaded.value) return [] as Array<{
-    key: string; account: string; name: string; remain: number
-    limit: number | null; expireAt: number; daysLeft: number
-  }>
+// 临期套餐包 → 统一行（五通道同一张表）。判据与 wbExpiring 逐字相同
+// （7 天窗口 + 未到期 + remain>0），两个数字必须相等——两处各写一份判据迟早漂移。
+const wbExpiringUnified = computed(() => {
+  if (!wbCreditsLoaded.value) return [] as ExpiringRow[]
   const now = Date.now()
-  const out: Array<{
-    key: string; account: string; name: string; remain: number
-    limit: number | null; expireAt: number; daysLeft: number
-  }> = []
+  const items: RawExpiringItem[] = []
   for (const r of wbCreditRows.value) {
-    for (let i = 0; i < (r.packages || []).length; i++) {
-      const p = r.packages[i]
+    for (const p of r.packages || []) {
       if (p.renewable) continue // 月度刷新池，到期不构成损失
       if (p.expireAt && p.expireAt > now && p.expireAt <= now + 7 * 86400000 && p.remain > 0) {
-        out.push({
-          key: `${r.id}-${i}-${p.expireAt}`,
+        items.push({
           account: r.nickname || `#${r.id}`,
-          name: p.name,
-          remain: p.remainPrecise != null ? p.remainPrecise : p.remain,
-          limit: p.size || null,
-          expireAt: p.expireAt,
-          daysLeft: Math.max(0, Math.ceil((p.expireAt - now) / 86400000)),
+          at: p.expireAt,
+          amount: p.remainPrecise != null ? p.remainPrecise : p.remain,
+          source: p.name,
         })
       }
     }
   }
-  return out.sort((a, b) => a.expireAt - b.expireAt)
+  return groupExpiringRows(items)
 })
-// 与搭子同一收纳策略（DASH_EXPIRING_PREVIEW 行 + 展开全部）
-const wbExpiringExpanded = ref(false)
-const wbExpiringShown = computed(() =>
-  wbExpiringExpanded.value
-    ? wbExpiringRows.value
-    : wbExpiringRows.value.slice(0, DASH_EXPIRING_PREVIEW))
 const wbSummary = computed(() => wbDash.value?.summary || null)
 const wbInfo = computed(() => channelStore.infos['workbuddy'] || null)
 // 趋势数据：/usage/overview?days=14&channel=workbuddy 已在 refreshWb 里拉了
@@ -2116,39 +1849,27 @@ const qdExpiringNearest = computed<number | null>(() => {
   }
   return m
 })
-const qdGrantColumns = [
-  { title: '账号', key: 'account', width: '14%' },
-  { title: '推算剩余', key: 'estimatedRemaining', width: '14%' },
-  { title: '领取额', key: 'amount', width: '12%' },
-  { title: '领取时间', key: 'grantedAt', width: '22%' },
-  { title: '到期时间', key: 'expiresAt', width: '22%' },
-  { title: '剩余', key: 'daysLeft', width: '16%' },
-]
-// 窗口内批次的推算剩余合计（明细表 extra 用；— 表示有批次没推出来）
-const qdGrantsEstTotal = computed(() => {
-  const rows = qdGrants.value || []
-  if (!rows.length) return null
-  if (rows.some((g) => g.estimatedRemaining == null)) return null
-  return rows.reduce((s, g) => s + (g.estimatedRemaining || 0), 0)
+// Qoder 临期批次 → 统一行（五通道同一张表）。「将作废」用推算剩余
+// estimatedRemaining（null = 该账号余额没查到，整组如实 —）；
+// 来源标为该批次的活动 key（campaignKey 可读时保留原文）。
+const qdExpiringUnified = computed((): ExpiringRow[] => {
+  const items: RawExpiringItem[] = []
+  for (const g of qdGrants.value) {
+    if (!g.expiresAt) continue
+    items.push({
+      account: g.accountName || '—',
+      at: g.expiresAt,
+      amount: g.estimatedRemaining,
+      source: qdCampaignLabel(g.campaignKey),
+    })
+  }
+  return groupExpiringRows(items)
 })
-
-// 积分到期分布（P2-18）：按到期日聚合，回答「哪天会一口气作废多少」。
-// 与明细同源（推算剩余），只是换个视角——明细里一堆相同的行看不出真风险。
-const qdExpiryDist = ref<QoderGrantExpiryDay[]>([])
-const qdExpiryDistRemaining = computed(() =>
-  qdExpiryDist.value.reduce((s, r) => s + (r.remaining || 0), 0))
-const qdExpiryColumns = [
-  { title: '到期日', key: 'date', width: '20%' },
-  { title: '将作废（推算）', key: 'remaining', width: '18%' },
-  { title: '领取额', key: 'amounts', width: '14%' },
-  { title: '日均需耗量', key: 'dailyNeed', width: '18%' },
-  { title: '涉及', key: 'accounts', width: '30%' },
-]
-function warnColor(w: string) {
-  if (w === 'critical') return 'red'
-  if (w === 'high') return 'orange'
-  if (w === 'watch') return 'gold'
-  return 'default'
+/** Qoder 活动 key（act-YYYYMMDD-NNN）转一个可读标签；认不出的保留原文 */
+function qdCampaignLabel(key: string): string {
+  if (!key) return '签到奖励'
+  const m = /^act-(\d{8})-/.exec(key)
+  return m ? `签到 · ${m[1].slice(4, 6)}-${m[1].slice(6, 8)}` : key
 }
 
 // 账号健康快照每张卡要的派生数据。与 TRAE 同构：
@@ -2203,30 +1924,29 @@ const twExpiringPoints = ref<number | null>(null) // null = 查询失败，不�
 // 后者显示 —。不然没数据时会被读成「没有风险」。
 const twCreditsLoaded = ref(false)
 
-// 即将过期表格的列。TRAE 与千问共用——两边都是「哪个账号的哪笔积分何时作废」，
-// 形状一致，各写一份必然漂移。
-const expiringColumns = [
-  { title: '账号', key: 'account', width: '24%' },
-  { title: '来源', key: 'name', width: '18%' },
-  { title: '剩余', key: 'remain', width: '20%' },
-  { title: '到期时间', key: 'expireAt', width: '24%' },
-  { title: '剩余', key: 'daysLeft', width: '14%' },
-]
+// TRAE 临期明细 → 统一行（五通道同一张表，见 components/ExpiringPointsCard.vue）
+const twExpiringRows = computed(() => groupExpiringRows(
+  twExpiring.value.map((x) => ({
+    account: x.account,
+    at: x.expireAt,
+    amount: x.remain,
+    source: x.name,
+  })),
+))
 
-// 搭子的到期表列不同——它是按「账号 × 到期日」聚合的（一个日期一行、
-// 含该日的包数与来源），而不是逐包一行。所以不复用上面那份。
-const dashExpiringColumns = [
-  { title: '账号', key: 'account', width: '22%' },
-  { title: '到期日', key: 'date', width: '18%' },
-  { title: '将作废', key: 'points', width: '26%' },
-  { title: '来源', key: 'sources', width: '22%' },
-  { title: '剩余', key: 'daysLeft', width: '12%' },
-]
-
-// 搭子到期明细（摊平成行）。key 用「账号-日期」——同一天多账号会有多行。
-const dashExpiringRows = computed(() => {
+// 搭子到期明细（后端已按「账号×到期日」聚合）。直接映射成统一行——
+// 搭子就是这套口径的来源，不需要再聚合一遍。
+const dashExpiringRows = computed((): ExpiringRow[] => {
   const rows = dash.value?.expiring_points_rows || []
-  return rows.map((r) => ({ ...r, key: `${r.accountId}-${r.date}` }))
+  return rows.map((r) => ({
+    key: `${r.accountId}-${r.date}`,
+    account: r.account,
+    date: r.date,
+    points: r.points ?? null,
+    count: r.count ?? null,
+    sources: (r.sources || []).map(sourceText),
+    latest: r.latest ?? null,
+  }))
 })
 
 // 最早到期时刻：行按「日期」升序，但同日不同包的 latest 仍可能更早——
@@ -2238,14 +1958,6 @@ const dashExpiringNearest = computed<number | null>(() => {
   }
   return m
 })
-
-// 收纳（实测：余额几乎全部临期时这张表有 30 行，把请求趋势/上游状态挤到
-// 一屏之外）。默认只露最先到期的 8 行，其余「展开全部」——数据不少给，
-// 只是别让次要信息占满首屏。
-const DASH_EXPIRING_PREVIEW = 8
-const expiringExpanded = ref(false)
-const dashExpiringShown = computed(() =>
-  expiringExpanded.value ? dashExpiringRows.value : dashExpiringRows.value.slice(0, DASH_EXPIRING_PREVIEW))
 
 // 上游的来源标识转中文。保留原标识在 title 里——排查时要知道它对应哪个
 // 接口字段，而界面上给中文是为了可读。
@@ -2273,6 +1985,15 @@ const twToday = computed(() => twDash.value?.today || null)
 // 到期数据要打上游，而 /dashboard 刻意不打）。原来的 twTotals 是前端
 // 自己把 rows 加起来算的——现在后端直接给，两边口径统一由后端保证。
 const qw = ref<QwCredits | null>(null)
+/** /credits 回 ok:false 时的原因（如「尚未添加千问账号」）。qw 为 null 本身
+ *  说明不了为什么是空的——卡片全显示 — 却不给原因，会被当成接口坏了来排查 */
+const qwNotice = ref('')
+/** 提示里带「需重新登录」时给一个直达账号管理页的按钮——凭证失效的唯一
+ *  出路就是重新走 device flow，只给只读告警等于让人自己找路 */
+const qwNeedsRelogin = computed(() => /重新登录/.test(qwNotice.value))
+function goQwRelogin() {
+  router.push('/web-accounts')
+}
 const qwDaily = ref<QwDailyRow[]>([])
 // 账号健康快照用——千问现在也是多账号池，每个账号一张卡
 const qwAccounts = ref<QwAccount[]>([])
@@ -2288,29 +2009,23 @@ const qwSummary = ref<QwAccountsSummary | null>(null)
 // 即将过期的积分，摊平成表格行。来源是各账号的 expiringSoon——
 // **不是** qw.expiring（那是每日额度重置，每天都「即将到期」但不是损失）。
 const qwExpiringRows = computed(() => {
-  const out: Array<{
-    key: string; account: string; name: string; remain: number
-    limit: number | null; expireAt: number; daysLeft: number
-  }> = []
-  const now = Date.now()
+  // 千问的临期数据是「钱包」不是「额度包」：count 传 null 不显示「N 个包」
+  const items: RawExpiringItem[] = []
   for (const a of qwAccounts.value) {
     const es = a.expiringSoon
     if (!es || !es.count) continue
     for (const w of (es.wallets || [])) {
       const t = Date.parse(w.valid_to || '')
       if (!Number.isFinite(t)) continue
-      out.push({
-        key: `${a.id}-${w.valid_to}-${w.balance}`,
+      items.push({
         account: a.name || a.username || a.id,
-        name: '付费积分',
-        remain: w.balance,
-        limit: null,
-        expireAt: t,
-        daysLeft: Math.max(0, Math.ceil((t - now) / 86400000)),
+        at: t,
+        amount: Number.isFinite(w.balance) ? w.balance : null,
+        source: '付费积分',
       })
     }
   }
-  return out.sort((x, y) => x.expireAt - y.expireAt)
+  return groupExpiringRows(items, { countLabel: false })
 })
 // 今日积分明细：逐笔归因，按 req_id 与请求日志配对
 const qwRecords = ref<QwCreditRecord[]>([])
@@ -2565,7 +2280,18 @@ async function refreshQw(seq = 0) {
       client.get(`/usage/overview?days=14&channel=qwenwork`).catch(() => ({ data: null })),
     ])
     if (seq && seq !== dashSeq) return // 旧通道的慢响应，作废
-    qw.value = c.data
+    // /credits 在「未添加账号」等情况下不 reject，而是 200 + {ok:false,error}
+    // （与模型管理页同一约定，那边已按 !qw?.ok 判空）。整体赋值会让 qw.today
+    // 为 undefined，而模板只护了 qw? 这一层——渲染即崩，切到千问的第一眼就是
+    // 「页面出错」横幅（全新安装必现）。按「取不到」处理并留下原因。
+    const credits = c.data as Partial<QwCredits> & { ok?: boolean; error?: string }
+    if (credits && credits.ok === false) {
+      qw.value = null
+      qwNotice.value = credits.error || ''
+    } else {
+      qw.value = credits as QwCredits
+      qwNotice.value = ''
+    }
     qwDaily.value = d.data.rows
     qwAccounts.value = (a.data && a.data.accounts) || []
     qwSummary.value = (a.data && a.data.summary) || null
@@ -2618,7 +2344,6 @@ async function refreshQd(seq = 0) {
     }
     qdGrants.value = (g.data.rows || []) as QoderGrant[]
     qdGrantsWindowDays.value = g.data.windowDays || 30
-    qdExpiryDist.value = (g.data.distribution || []) as QoderGrantExpiryDay[]
     usage.value = u.data
     await channelStore.load()
     lastRefresh.value = fmtClock(Date.now())

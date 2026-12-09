@@ -1,14 +1,16 @@
 // test/verify-channel.js - 通道过滤 + 积分归因配对的离线验证
 //
 // 不依赖正在运行的网关/管理端：直接复用管理端路由与 qwenwork 模块，
-// 用真实落盘数据（data/requests.jsonl、data/qwenwork-credits.jsonl）
+// 用落盘数据（data/requests.jsonl、data/qwenwork-credits.jsonl）
 // 跑一遍过滤与配对逻辑，把结果打出来。
 //
 // 用途：改完通道过滤或积分归因后，一条命令确认「搭子/千问的数字对得上」，
 // 而不必手工点一遍四个页面。
 //
-// 干净检出（CI）下自动播种：本机有历史请求时按真实数据验证；没有时写入
-// 临时目录再跑，避免把「本机恰好有数据」误当成过滤逻辑通过。
+// **干净检出（CI）下自动播种**：本机有历史请求时按真实数据验证；没有时
+// （新 clone / 全新数据目录）写一份最小合成数据到临时目录再跑——否则
+// 「全部通道时返回 by_channel」这类断言会因为空集而失败，验证的就不再是
+// 过滤逻辑，而是「本机恰好有数据」。
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -23,6 +25,7 @@ function hasRealData() {
   try { return fs.statSync(requestsFile()).size > 0; } catch (e) { return false; }
 }
 
+/** 最小合成数据：两条请求（搭子 + 千问）与一条千问积分归因，够跑全部断言 */
 function seed(dir) {
   const now = Date.now();
   const rows = [
@@ -51,6 +54,7 @@ if (!hasRealData()) {
   console.log('（本机无历史请求，已播种合成数据到临时目录）');
 }
 
+// env 钉住之后才 require——reqlog / credits 在 require 或调用时读 DUMATE_ADMIN_DATA
 const usage = require('../src/admin/routes/usage');
 const reqlogs = require('../src/admin/routes/reqlogs');
 const reqlog = require('../src/reqlog');
@@ -139,6 +143,6 @@ function check(label, cond, detail) {
   console.log('');
 
   console.log(failures === 0 ? '全部通过' : `${failures} 项失败`);
-  if (tmpData) { try { fs.rmSync(tmpData, { recursive: true, force: true }); } catch (e) { /* 交给系统清理 */ } }
+  if (tmpData) { try { fs.rmSync(tmpData, { recursive: true, force: true }); } catch (e) { /* 下次系统清理 */ } }
   process.exit(failures === 0 ? 0 : 1);
 })();

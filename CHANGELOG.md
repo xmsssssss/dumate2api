@@ -29,6 +29,40 @@
 - 手动粘贴的引导文案改准：原先写「全选复制所有 cookie」——DevTools 的 Cookie 表格
   不支持多选，且 `BDUSS` 是 HttpOnly 拿不到。改为「Network 面板找 Request Headers 的 Cookie 行」。
 
+## [2.2.0] - 2026-12-06
+
+> 吸收上游 v2.2.0 的前端、协议兼容、保活与仓库整理更新；本 fork 继续保留唯一公开端口
+> `9080`、内部网关 `18081`、登录助手、桌面认证文件上传和原 `data/` 数据目录。
+
+### Added
+
+- **前端自驱改进 13 轮**：三档断点响应式修复、共享空态与状态组件、耗时操作在途锁与竞态守卫、
+  `--lab-*` token 体系统一、AntD 按需注册、ECharts 移出首屏、触屏命中区和长文本截断。
+- **前端续轮 14-18**：浅色主题选中态与焦点环、移动端导航浮层与软键盘弹窗、
+  首次引导与危险操作确认、图标一致性、表格密度和日期/CSV 共享设施。
+- **开发态假数据**：`pnpm --dir web run dev:mock` 使用 `web/src/mock`，未覆盖的接口代理到
+  死端口，避免误读真实生产数据。
+- **发行包校验**：Release 附带 `dumate2api-v<版本>.zip.sha256`，并保留 POSIX 可执行位。
+
+### Fixed
+
+- **搭子 growth-plan 裸 403 自动换域重试**：生产域返回 `403 {"error":"forbidden"}` 时自动换
+  `dumate.baidu.com` 重试一次；业务 403/401/5xx 和网络错误不换。
+- **手动添加搭子账号校验失败不再跳登录页**：只有管理端会话失效才返回 401。
+- **viewer 深链空白与 WorkBuddy 账本 `200 + ok:false` 渲染崩溃**。
+- **仪表盘超长来源标签横向溢出**，以及手机宽度主题按钮命中宽度不足。
+- **Node 22 定时器**：被 `await` 的签到、余额刷新与超时定时器不再 `unref`。
+- **国际版选中态浅色主题对比度**。
+
+### Changed
+
+- **协议兼容与保活修复**：合入上游 OpenAI `max_completion_tokens` 归一化、
+  WorkBuddy 保活模块路径和额度失败不写零等修复。
+- **内部调研/过程文档不再入库**；发布、验证与环境变量说明拆到 `docs/`。
+- **`stable/` 冻结快照退役**：删除快照目录、同步脚本和发布流程。
+- **发行包布局**：保留 `compose.yaml`、`.env.example`、`login-helper/` 与单端口入口，
+  排除 `data/`、`web/src`、测试和开发探针。
+
 ## [2.1.0] - 2026-12-03
 
 > 吸收上游 v2.1.0 的发行与 Node 22 稳定性修复；继续保留本 fork 的单端口、登录助手和本地数据目录。
@@ -81,6 +115,7 @@
 五通道（搭子 / 千问办公 / TRAE Work / Qoder / WorkBuddy）+ 三协议网关，逐批落地记录见
 [docs/LANDING-ARCHIVE-2026-11.md](docs/LANDING-ARCHIVE-2026-11.md)。
 
-[Unreleased]: https://github.com/xmsssssss/dumate2api/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/xmsssssss/dumate2api/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/xmsssssss/dumate2api/releases/tag/v2.2.0
 [2.1.0]: https://github.com/xmsssssss/dumate2api/releases/tag/v2.1.0
 [2.0.0]: https://github.com/xmsssssss/dumate2api/releases/tag/v2.0.0

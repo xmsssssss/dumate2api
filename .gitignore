@@ -35,11 +35,6 @@ package-lock.json
 web/package-lock.json
 .pnpm-store/
 
-# --- local Docker configuration / secrets ---
-.env
-.env.*
-!.env.example
-
 # --- OS ---
 Thumbs.db
 .DS_Store
@@ -67,8 +62,20 @@ skill-categories.json
 # --- 本地会话产物（Claude Code 运行时状态，不属项目资产）---
 .claude/
 
-# --- 发行打包产物 ---
+# --- 发行打包产物（scripts/package-release.js 生成，随 Release 上传）---
 release/
 
 # --- Archify 生成的图（本地产物，单文件 HTML，不属项目资产）---
 .archify/
+
+# --- 内部工作文档（调研/计划/检查点/状态，属工作产物，不入库）---
+FRONTEND_STATE.md
+CODE_REVIEW.md
+QODER_HANDOFF.md
+CHANGES-*.md
+docs/*RESEARCH*.md
+docs/*PLAN*.md
+docs/*CHECKLIST*.md
+docs/*CHECKPOINT*.md
+docs/FRONTEND-OPT-*.md
+docs/FUSION-BACKLOG-*.md

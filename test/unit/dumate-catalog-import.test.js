@@ -202,7 +202,7 @@ test('上传配置：只落筛选后的模型元数据，并优先于桌面自�
     );
   });
 
-  await t.test('删掉上传快照后仍可降级到 22 条内置默认', () => {
+  await t.test('删掉上传快照后仍可降级到 33 条内置默认', () => {
     fs.rmSync(catalog.filePath(), { force: true });
     fs.rmSync(path.join(process.env.DUMATE_USER_DATA_DIR, 'qianfan_desk_xdg'), {
       recursive: true,
@@ -213,7 +213,7 @@ test('上传配置：只落筛选后的模型元数据，并优先于桌面自�
     const cat = catalog.load();
     assert.equal(cat.source, 'default');
     assert.equal(cat.origin, 'default');
-    assert.equal(Object.keys(cat.models).length, 22);
+    assert.equal(Object.keys(cat.models).length, 33);
   });
 });
 

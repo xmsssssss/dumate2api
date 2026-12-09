@@ -69,8 +69,10 @@ const state = {
 let timer = null;
 let firstTimer = null;
 
-// 这个 sleep 被 runOnce 的账号间间隔 await，不能 unref。否则事件循环一空时
-// Node 22 会直接退出，await 的 promise 永不 settle；排程 timer 仍保持 unref。
+// **不能 unref**：这个 sleep 被 runOnce 的账号间间隔 await。unref 的定时器
+// 不阻止进程退出——事件循环一空（CLI、node --test 子进程）进程直接退，
+// await 的 promise 永不 settle（Node 22 实测；排程用的 firstTimer/timer 仍 unref，
+// 那些是「不该拖住退出」的，语义不同）。
 function sleep(ms) {
   return ms > 0 ? new Promise((r) => setTimeout(r, ms)) : Promise.resolve();
 }
