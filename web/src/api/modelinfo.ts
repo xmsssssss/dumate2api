@@ -4,11 +4,11 @@ import client from '@/api/client'
 /** 字段来源：决定这个数字能不能信 */
 // 'desktop' = 来自搭子桌面客户端的模型清单（dumate-catalog）。
 // 与 'measured' 严格区分：清单是客户端**声明**的值，本仓没有实测过。
-export type ModelFieldSource = 'upstream' | 'measured' | 'config' | 'desktop'
+export type ModelFieldSource = 'upstream' | 'measured' | 'config' | 'desktop' | 'server'
 
 export interface DumateCatalogMeta {
-  source: 'desktop' | 'snapshot' | 'default' | 'none'
-  origin: 'desktop' | 'upload' | 'default' | 'none'
+  source: 'server' | 'desktop' | 'snapshot' | 'default' | 'none'
+  origin: 'upload' | 'server' | 'desktop' | 'default' | 'none'
   asOf: string
   count: number
   excluded: number
@@ -113,6 +113,16 @@ export const modelInfoApi = {
       error?: string
       errors?: Record<string, string>
       catalog?: DumateCatalogMeta
+      /** 搭子刷新时云端目录同步结果（仅 channel=dumate 且 refresh 时可能有） */
+      sync?: {
+        ok: boolean
+        error?: string
+        count?: number
+        rawCount?: number
+        excluded?: number
+        account?: string
+        cached?: boolean
+      } | null
     }>(`/models/info${qs}`)
   },
   importCatalog: (content: string, filename: string) =>

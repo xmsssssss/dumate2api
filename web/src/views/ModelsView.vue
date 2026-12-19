@@ -207,7 +207,7 @@
         <a-button v-if="!readonly" size="small" class="ghost-btn mr-2" :loading="qwBillingChecking" @click="runQwBillingCheck">
           计费自检
         </a-button>
-        <a-button size="small" class="ghost-btn" :loading="loading" @click="load">刷新</a-button>
+        <a-button size="small" class="ghost-btn" :loading="loading" @click="load(true)">刷新</a-button>
       </template>
       <EmptyState v-if="!qwModels.length" :count="0" :error="withActionHint(qwError)"
         :loading="loading" description="未取到模型列表——先确认「账号管理」里有可用的千问办公账号，再点「刷新」" />
@@ -825,6 +825,10 @@
       <template #title>
         <span class="section-title">模型信息</span>
         <a-tag class="ml-2" color="blue">只读</a-tag>
+        <span v-if="map && map.catalog" class="text-xs text-slate-500 ml-2">
+          目录 {{ catalogSourceText(map.catalog.source) }} · {{ map.catalog.count }} 个
+          <template v-if="map.catalog.asOf"> · {{ map.catalog.asOf }}</template>
+        </span>
       </template>
       <template #extra>
         <a-button v-if="!readonly" size="small" class="ghost-btn mr-2" :loading="dmBillingChecking" @click="runDmBillingCheck">
@@ -841,7 +845,7 @@
             上传模型清单
           </a-button>
         </a-upload>
-        <a-button size="small" class="ghost-btn" :loading="loading" @click="load">刷新</a-button>
+        <a-button size="small" class="ghost-btn" :loading="loading" @click="load(true)">刷新</a-button>
       </template>
       <div v-if="dumateCatalog" class="dumate-catalog-meta">
         <a-tag :color="dumateCatalog.origin === 'upload' ? 'green' : 'blue'">
@@ -1009,7 +1013,7 @@
         type="info"
         show-icon
         class="mb-3"
-        message="上游没有模型列表接口，只能逐个探测。探测会向上游发一个 1 token 的最小请求。"
+        message="云端模型目录可自动同步；探针用于确认某个名字上游是否真的接受。探测会向上游发一个 1 token 的最小请求。"
       />
 
       <a-table
@@ -1563,9 +1567,18 @@ const catalogImporting = ref(false)
 
 const MAX_CATALOG_BYTES = 256 * 1024
 
-function catalogSourceText(catalog: DumateCatalogMeta | null) {
+function catalogSourceText(catalog: DumateCatalogMeta | string | null | undefined) {
   if (!catalog) return '不可用'
+  if (typeof catalog === 'string') {
+    if (catalog === 'server') return '网页云端目录'
+    if (catalog === 'desktop') return '桌面读取'
+    if (catalog === 'snapshot') return '本地快照'
+    if (catalog === 'default') return '内置默认'
+    if (catalog === 'none') return '不可用'
+    return catalog || '不可用'
+  }
   if (catalog.origin === 'upload') return '上传导入'
+  if (catalog.source === 'server' || catalog.origin === 'server') return '网页云端目录'
   if (catalog.source === 'desktop') return '桌面读取'
   if (catalog.source === 'snapshot') return '本地快照'
   if (catalog.source === 'default') return '内置默认'
@@ -2054,7 +2067,7 @@ async function loadTwModels(force = false) {
   await channelStore.load()
 }
 
-async function load() {
+async function load(force = false) {
   // 与 loadTw/loadQd/loadWb 共用序号：快速切通道时，旧通道的搭子/千问
   // 响应不能再写进新通道的表里（原来这两个分支漏了判废）
   const seq = ++modelsSeq
@@ -2087,7 +2100,7 @@ async function load() {
         qwenworkApi.credits().catch((e: any) => ({ data: { ok: false, error: e?.message || '取不到千问积分' } })),
         client.get('/reqlogs?days=7&status=all&channel=qwenwork&limit=200&offset=0')
           .catch(() => ({ data: { rows: [] } })),
-        modelInfoApi.list({ channel: 'qwenwork' }).catch(() => ({ data: { rows: [] } })),
+        modelInfoApi.list({ channel: 'qwenwork', refresh: force }).catch(() => ({ data: { rows: [] } })),
       ])
       if (seq !== modelsSeq) return
       qwModels.value = models.data.models || []
@@ -2105,7 +2118,7 @@ async function load() {
     // 和「还剩多少」放在一起，搭子这边缺的正是这个视角。
     const [mapRes, info, sys, pts, usg] = await Promise.all([
       client.get('/models/map'),
-      modelInfoApi.list({ channel: 'dumate' }).catch(() => ({ data: { rows: [] } })),
+      modelInfoApi.list({ channel: 'dumate', refresh: force }).catch(() => ({ data: { rows: [] } })),
       client.get('/system/status').catch(() => ({ data: null })),
       client.get('/points/points').catch(() => ({ data: null })),
       client.get('/usage/overview?days=1&channel=dumate').catch(() => ({ data: null })),
@@ -2114,6 +2127,12 @@ async function load() {
     const data = mapRes.data
     dumateInfoRows.value = info.data.rows || []
     dumateCatalog.value = (info.data as { catalog?: DumateCatalogMeta }).catalog || null
+    // 刷新时云端目录同步失败的显式提示：否则目录不变、菜单也无错，
+    // 用户会以为刷新成功了（后端 error 字段已带同步失败原因）。
+    const dmSync = (info.data as any).sync
+    if (force && dmSync && dmSync.ok === false) {
+      message.warning(`模型目录云端同步失败：${dmSync.error || '未知原因'}（已沿用本地清单）`)
+    }
     dumateSys.value = sys.data
     dumatePoints.value = pts.data
     dumateTodayCost.value = usg.data?.cards?.today?.consumed_points ?? null
