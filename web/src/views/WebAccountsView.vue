@@ -193,6 +193,9 @@
         </a-space>
       </div>
 
+      <a-alert v-if="tasksErr" type="error" show-icon class="mb-3"
+        :message="`任务状态读取失败：${tasksErr}——下方表格是上次成功读取的数据`" />
+
       <a-alert
         v-if="lastRun"
         :type="lastRun.includes('异常') || lastRun.includes('失败') ? 'warning' : 'success'"
@@ -296,7 +299,7 @@
               </span>
               <span class="ml-1">{{ t.title }}</span>
               <a-button
-                v-if="!t.done && t.task_type === 'INVITED'"
+                v-if="!readonly && !t.done && t.task_type === 'INVITED'"
                 type="link"
                 size="small"
                 class="ml-1 h-auto px-1 py-0 text-xs"
@@ -304,13 +307,15 @@
               >
                 去兑换（默认 M6Q4UTD）
               </a-button>
-              <a-tag
+              <span
                 v-else-if="!t.done"
-                :color="canAuto(t) ? 'blue' : 'default'"
-                class="ml-1"
+                class="ml-1 inline-block max-w-full truncate align-middle"
+                :title="canAuto(t) ? '可自动' : notAutoReason(t)"
               >
-                {{ canAuto(t) ? '可自动' : notAutoReason(t) }}
-              </a-tag>
+                <a-tag :color="canAuto(t) ? 'blue' : 'default'" class="max-w-full">
+                  {{ canAuto(t) ? '可自动' : notAutoReason(t) }}
+                </a-tag>
+              </span>
             </div>
           </template>
           <template v-else-if="column.key === 'draw'">
@@ -323,12 +328,13 @@
 
     <a-card title="模型网关" :bordered="false">
       <a-alert
-        :type="pool?.gateway_online ? 'success' : 'warning'"
+        :type="poolErr ? 'error' : pool?.gateway_online ? 'success' : 'warning'"
         show-icon
         class="mb-3"
       >
         <template #message>
-          <span v-if="pool?.gateway_online">
+          <span v-if="poolErr">读取网关池状态失败：{{ poolErr }}——这不等于网关没启动</span>
+          <span v-else-if="pool?.gateway_online">
             模型网关运行中 · 当前入口 {{ adminOrigin }} · 端口 {{ pool.gateway_port }} · 可用账号
             <!-- 网关在线但 health 缺失时如实显示「—」：后端在探测超时等
                  情况下给 null，补 0 会报出一个不存在的「0 / 0」 -->
@@ -342,7 +348,8 @@
           </span>
         </template>
         <template #description>
-          <div v-if="!pool?.gateway_online">
+          <div v-if="poolErr">点「刷新」重试；下方账号表可能是上次成功读取的数据。</div>
+          <div v-else-if="!pool?.gateway_online">
             请在启动管理端时同时启动模型网关，并查看管理端日志中的启动状态。
           </div>
           <div v-else>
@@ -385,6 +392,15 @@
               @click="probeModel(record)"
             >
               测试
+            </a-button>
+            <a-button
+              v-if="!readonly"
+              type="link"
+              size="small"
+              :loading="rateChecking[record.id]"
+              @click="checkRateLimit(record)"
+            >
+              限流诊断
             </a-button>
           </template>
         </template>
@@ -532,7 +548,7 @@
 
           <a-form layout="vertical">
             <a-form-item label="备注名称（可选）">
-              <a-input v-model:value="form.name" placeholder="留空则用账号昵称" />
+              <a-input v-model:value="form.name" aria-label="备注名称" placeholder="留空则用账号昵称" />
             </a-form-item>
           </a-form>
 
@@ -574,10 +590,16 @@
               取消
             </a-button>
           </a-space>
+          <div v-if="loginInfoErr" class="text-xs text-red-600 mt-2">
+            登录助手信息读取失败：{{ loginInfoErr }}
+          </div>
         </a-tab-pane>
 
         <a-tab-pane key="manual" tab="手动粘贴">
-          <a-alert type="warning" show-icon class="mb-3">
+          <a-alert v-if="loginInfoErr" type="warning" show-icon class="mb-3"
+            :message="`登录页信息读取失败：${loginInfoErr}`"
+            description="仍可手动在浏览器打开目标站点登录后复制 Cookie；自动登录步骤不可用。" />
+          <a-alert v-else type="warning" show-icon class="mb-3">
             <template #message>
               <a :href="loginUrl" target="_blank" rel="noopener">① 点此打开登录页 →</a>
             </template>
@@ -590,11 +612,12 @@
 
           <a-form layout="vertical">
             <a-form-item label="备注名称">
-              <a-input v-model:value="form.name" placeholder="留空则用账号昵称" />
+              <a-input v-model:value="form.name" aria-label="备注名称" placeholder="留空则用账号昵称" />
             </a-form-item>
             <a-form-item label="Cookie" required>
               <a-textarea
                 v-model:value="form.cookie"
+                aria-label="Cookie"
                 :rows="5"
                 placeholder="从 F12「网络」请求标头复制完整 Cookie 值（勿用 document.cookie）"
               />
@@ -624,14 +647,19 @@
               <div class="mt-1">
                 <code>.cookie-key</code> 是隐藏文件；如果资源管理器里看不到，请开启“显示隐藏的项目”。
                 可先按 <code>Win+R</code>，输入 <code>%APPDATA%\qianfan-desktop-app</code> 直接打开目录。
-                解密在服务器完成，上传内容不会保存。Docker / 远程部署也使用这里的文件上传。
+                解密在服务器完成，上传内容不会保存。默认只导入当前账号，重复账号按 UID 优先去重。
               </div>
             </template>
           </a-alert>
 
           <a-form layout="vertical">
             <a-form-item label="备注名称（可选）">
-              <a-input v-model:value="form.name" placeholder="留空则用账号昵称" />
+              <a-input v-model:value="form.name" aria-label="备注名称" placeholder="留空则用账号昵称" />
+            </a-form-item>
+            <a-form-item>
+              <a-checkbox v-model:checked="desktopImportAll">
+                导入客户端已登录的全部账号（多 profile）
+              </a-checkbox>
             </a-form-item>
           </a-form>
 
@@ -696,7 +724,12 @@
             class="mb-3"
           />
 
-          <a-descriptions title="签到" :column="2" size="small" bordered class="mb-4">
+          <!-- 三个上游查询各自可能失败且以 200 + {error} 返回。失败时不能继续
+               渲染 has_issued/throttled/remaining_draws——那些字段缺省会被读成
+               「未签到 / 正常 / 0 次」，把一次读取故障说成结论。 -->
+          <a-alert v-if="detail.checkin?.error" type="warning" show-icon class="mb-4"
+            :message="`签到数据读取失败：${detail.checkin.error}`" />
+          <a-descriptions v-else title="签到" :column="2" size="small" bordered class="mb-4">
             <a-descriptions-item label="今日状态">
               <a-tag :color="detail.checkin.has_issued ? 'green' : 'orange'">
                 {{ detail.checkin.has_issued ? '已签到' : '未签到' }}
@@ -713,7 +746,7 @@
             </a-descriptions-item>
           </a-descriptions>
 
-          <div class="mb-4">
+          <div v-if="!detail.checkin?.error" class="mb-4">
             <div class="text-sm font-medium mb-2">本月签到日历</div>
             <div class="flex flex-wrap gap-1">
               <a-tag
@@ -727,7 +760,9 @@
             </div>
           </div>
 
-          <a-descriptions title="积分" :column="2" size="small" bordered class="mb-4">
+          <a-alert v-if="detail.points?.error" type="warning" show-icon class="mb-4"
+            :message="`积分数据读取失败：${detail.points.error}`" />
+          <a-descriptions v-else title="积分" :column="2" size="small" bordered class="mb-4">
             <a-descriptions-item label="可用余额">
               <span class="num">{{ detail.points.left ?? '—' }}</span>
             </a-descriptions-item>
@@ -744,7 +779,9 @@
             </a-descriptions-item>
           </a-descriptions>
 
-          <a-descriptions title="抽奖" :column="2" size="small" bordered class="mb-4">
+          <a-alert v-if="detail.lottery?.error" type="warning" show-icon class="mb-4"
+            :message="`抽奖数据读取失败：${detail.lottery.error}`" />
+          <a-descriptions v-else title="抽奖" :column="2" size="small" bordered class="mb-4">
             <a-descriptions-item label="剩余次数">
               {{ detail.lottery.remaining_draws ?? 0 }}
             </a-descriptions-item>
@@ -753,7 +790,7 @@
             </a-descriptions-item>
           </a-descriptions>
 
-          <div v-if="detail.lottery.prizes?.length" class="mb-4">
+          <div v-if="!detail.lottery?.error && detail.lottery.prizes?.length" class="mb-4">
             <div class="text-sm font-medium mb-2">奖品池</div>
             <a-table
               :size="tableSize()"
@@ -771,8 +808,14 @@
               :pagination="false"
               :data-source="detail.tasks"
               :columns="taskColumns"
-              row-key="id"
-            />
+              row-key="task_id"
+            >
+              <template #bodyCell="{ column, record }">
+                <template v-if="column.key === 'done'">
+                  <a-tag :color="record.done ? 'green' : 'default'">{{ record.done ? '已完成' : '未完成' }}</a-tag>
+                </template>
+              </template>
+            </a-table>
           </div>
         </template>
       </a-spin>
@@ -789,6 +832,7 @@
         >
           <a-input
             v-model:value="proxyForm.proxy"
+            aria-label="代理地址"
             placeholder="如 http://user:pass@127.0.0.1:7890 或 socks5://127.0.0.1:1080"
           />
         </a-form-item>
@@ -912,6 +956,8 @@ watch(() => accounts.value.length, () => { accountPage.value = 1 })
 
 const loginUrl = ref('')
 const loginSteps = ref<string[]>([])
+// 登录器状态读取失败原因（空 = 正常）：读不到时切手动粘贴并说明原因
+const loginInfoErr = ref('')
 const addOpen = ref(false)
 const detailOpen = ref(false)
 const saving = ref(false)
@@ -931,6 +977,9 @@ const autoTypes = ref<string[]>([])
 const notAutoMap = ref<Record<string, string>>({})
 const runningTasks = ref(false)
 const loadingTasks = ref(false)
+// 任务表/池状态读取失败：空表或「网关未启动」不能替一次失败的读取下结论
+const tasksErr = ref('')
+const poolErr = ref('')
 const drawing = ref(false)
 const lastRun = ref('')
 // 最近一次跑任务的逐条明细（任务名 / 耗时 / 真实积分）
@@ -972,6 +1021,8 @@ let loginStartedAt = 0
 // 取消浏览器登录的在途标记：取消是一次 POST，期间再点会重复发请求
 const canceling = ref(false)
 let pollTimer: any = null
+// 卸载后仍在 await 的那一次轮询不能再弹 toast / 写状态；stopPoll 只清未来 tick
+let alive = true
 // 连续失败计数：后端重启期间恒定 1.5s 重打是风暴，指数退避封顶 15s
 let pollFails = 0
 // 「保存成功 → 1.2s 后关弹窗」的定时器句柄（卸载时清）
@@ -1012,9 +1063,12 @@ const prizeColumns = [
   { title: '奖品', key: 'name', dataIndex: 'name' },
   { title: '类型', key: 'type', dataIndex: 'type' },
 ]
+// 详情里的任务来自 dumate-web.tasks() 的扁平行：字段是 task_id/title/done，
+// 没有 id/status。原来 row-key="id"（全是 undefined）且状态列取一个不存在
+// 的 status 字段，整列恒空。
 const taskColumns = [
   { title: '任务', key: 'title', dataIndex: 'title' },
-  { title: '状态', key: 'status', dataIndex: 'status' },
+  { title: '状态', key: 'done' },
 ]
 const accountTaskColumns = [
   { title: '账号', key: 'name', width: '22%' },
@@ -1065,6 +1119,9 @@ function refresh() {
 }
 
 let loadSeq = 0
+// 任务状态单独一个序号：load / refreshTasks / runTasks / drawAll 都会调
+// loadTasks，并发时旧响应不能覆盖新数据
+let tasksSeq = 0
 async function load() {
   const seq = ++loadSeq
   loadExpiring() // 独立数据源（临期快照），不阻塞账号列表
@@ -1087,20 +1144,36 @@ async function load() {
   // 池状态单独取：它依赖网关进程，网关没起时其余信息仍要能显示
   try {
     const { data: p } = await client.get('/web-accounts/pool')
-    if (seq === loadSeq) pool.value = p
-  } catch (e) { /* 忽略 */ }
+    if (seq === loadSeq) {
+      pool.value = p
+      poolErr.value = ''
+    }
+  } catch (e: any) {
+    // 不能把「读不到」渲染成「网关未启动」——那是凭空断言一个运行状态
+    if (seq === loadSeq) poolErr.value = e?.response?.data?.error || e?.message || '读取失败'
+  }
   if (seq === loadSeq) await loadTasks()
 }
 
 async function loadTasks() {
+  const seq = ++tasksSeq
   try {
     const { data } = await client.get('/web-accounts/tasks')
+    // 序号守卫：load / refreshTasks / runTasks / drawAll 都可能并发调这里，
+    // 后落地的旧响应会把新状态覆盖回去
+    if (seq !== tasksSeq) return
     taskAccounts.value = data.accounts
     autoTypes.value = data.auto_types || []
     notAutoMap.value = data.not_automatable || {}
-  } catch (e) { /* 忽略 */ }
+    tasksErr.value = ''
+  } catch (e: any) {
+    if (seq !== tasksSeq) return
+    // 失败必须留痕：刷新按钮的成功提示不能盖过一次真实失败
+    tasksErr.value = e?.response?.data?.error || e?.message || '读取任务状态失败'
+  }
   try {
     const { data: sc } = await client.get('/web-accounts/tasks/schedule')
+    if (seq !== tasksSeq) return
     sched.value = sc
     if (sc.minutes) schedMinutes.value = sc.minutes
   } catch (e) { /* 忽略 */ }
@@ -1137,7 +1210,8 @@ async function refreshTasks() {
   loadingTasks.value = true
   try {
     await loadTasks()
-    message.success('任务状态已刷新')
+    if (tasksErr.value) message.error(`刷新失败：${tasksErr.value}`)
+    else message.success('任务状态已刷新')
   } finally {
     loadingTasks.value = false
   }
@@ -1212,6 +1286,26 @@ async function drawAll() {
 }
 
 // 探测账号能否真的跑模型（走一次真实的 1-token 调用）
+// 只读限流诊断（P2-4）：调上游 rate_limit/check，结果用 toast + 消息提示。
+// 语义边界：上游只答模型降级（modelThrottleInfo），用户级限流看本仓池软冷却。
+const rateChecking = reactive<Record<number, boolean>>({})
+async function checkRateLimit(a: PoolAccount) {
+  if (rateChecking[a.id]) return
+  rateChecking[a.id] = true
+  try {
+    const { data } = await client.get(`/web-accounts/${a.id}/rate-limit`)
+    if (data?.throttled) {
+      message.warning(`「${a.name ?? a.id}」上游模型降级中（modelThrottleInfo.throttled=true）；本仓池${data.cooling ? '也在软冷却' : '未冷却'}`)
+    } else {
+      message.success(`「${a.name ?? a.id}」上游未报告模型降级；本仓池${data.cooling ? '软冷却中' : '正常'}`)
+    }
+  } catch (e: any) {
+    message.error(e?.response?.data?.error || '限流诊断失败')
+  } finally {
+    rateChecking[a.id] = false
+  }
+}
+
 async function probeModel(a: PoolAccount) {
   probing[a.id] = true
   try {
@@ -1226,13 +1320,23 @@ async function probeModel(a: PoolAccount) {
 }
 
 async function loadLoginInfo() {
-  const { data } = await client.get('/web-accounts/login-url')
-  const info = data as LoginUrlInfo
-  loginUrl.value = info.url
-  loginSteps.value = info.steps
-  helperDownloadUrl.value = info.helper_download_url || ''
-  if (typeof info.remote_browser_available === 'boolean') {
-    remoteBrowserAvailable.value = info.remote_browser_available
+  try {
+    const { data } = await client.get('/web-accounts/login-url')
+    const info = data as LoginUrlInfo
+    loginUrl.value = info.url
+    loginSteps.value = info.steps
+    helperDownloadUrl.value = info.helper_download_url || ''
+    if (typeof info.remote_browser_available === 'boolean') {
+      remoteBrowserAvailable.value = info.remote_browser_available
+    }
+    loginInfoErr.value = ''
+  } catch (e: any) {
+    remoteBrowserAvailable.value = false
+    helperDownloadUrl.value = ''
+    loginUrl.value = ''
+    loginSteps.value = []
+    loginInfoErr.value = e?.response?.data?.error || e?.message || '登录器状态读取失败'
+    if (!addOpen.value) addMode.value = 'manual'
   }
 }
 
@@ -1246,6 +1350,7 @@ function openAdd() {
   remoteSession.value = null
   remoteFrameUrl.value = ''
   remoteTextInput.value = ''
+  desktopImportAll.value = false
   desktopImportResult.value = null
   clearDesktopUpload()
   addOpen.value = true
@@ -1258,6 +1363,8 @@ function stopPoll() {
 }
 
 function setLoginTimedOut(message: string) {
+  cancelServerLogin(loginSession.value?.session_id)
+  pairingCode.value = ''
   loginSession.value = {
     ...(loginSession.value ?? { mode: 'helper' }),
     status: 'timed_out',
@@ -1286,16 +1393,18 @@ async function copyText(text: string, label: string) {
   }
 }
 
+function cancelServerLogin(sessionId?: string) {
+  if (sessionId) client.post('/web-accounts/login/cancel', { session_id: sessionId }).catch(() => {})
+}
+
 function cancelAddDialog() {
+  if (addCloseTimer) { clearTimeout(addCloseTimer); addCloseTimer = null }
   const sessionId = loginSession.value?.session_id
   const waiting = loginSession.value?.status === 'waiting'
   stopPoll()
   loginSession.value = null
   pairingCode.value = ''
-  if (waiting) {
-    client.post('/web-accounts/login/cancel', sessionId ? { session_id: sessionId } : {})
-      .catch(() => {})
-  }
+  if (waiting) cancelServerLogin(sessionId)
   cancelRemoteBrowser()
 }
 
@@ -1316,6 +1425,10 @@ async function startRemoteBrowser() {
       name: form.name,
     })
     const s = data as RemoteBrowserSession
+    if (!alive || !addOpen.value) {
+      if (s.session_id) await client.post('/web-accounts/login/remote/cancel', { session_id: s.session_id })
+      return
+    }
     remoteSession.value = s
     if (s.width) remoteWidth.value = s.width
     if (s.height) remoteHeight.value = s.height
@@ -1341,7 +1454,7 @@ async function startRemoteBrowser() {
           stopRemoteStream()
           message.success(`已添加账号：${st.account?.name ?? ''}`)
           await load()
-          setTimeout(() => { addOpen.value = false }, 1000)
+          if (alive && remoteSession.value?.session_id === sid) scheduleAddClose()
         } else if (st.status === 'failed' || st.status === 'cancelled') {
           stopRemoteStream()
           if (st.status === 'failed') message.error(st.message || '远程登录失败')
@@ -1372,10 +1485,10 @@ async function cancelRemoteBrowser() {
   const active = remoteSession.value?.status === 'waiting' || remoteSession.value?.status === 'saving'
   stopRemoteStream()
   remoteFrameUrl.value = ''
+  remoteSession.value = null
   if (sid && active) {
     await client.post('/web-accounts/login/remote/cancel', { session_id: sid }).catch(() => {})
   }
-  remoteSession.value = null
 }
 
 function remoteCoords(e: MouseEvent) {
@@ -1491,11 +1604,14 @@ function sendRemoteAction(type: 'reload' | 'back') {
   postRemoteEvent({ type })
 }
 
-onBeforeUnmount(() => {
-  stopPoll()
-  stopRemoteStream()
-  if (addCloseTimer) { clearTimeout(addCloseTimer); addCloseTimer = null }
-})
+function scheduleAddClose() {
+  if (!alive || !addOpen.value) return
+  if (addCloseTimer) clearTimeout(addCloseTimer)
+  addCloseTimer = setTimeout(() => {
+    addOpen.value = false
+    cancelAddDialog()
+  }, 1200)
+}
 
 async function startBrowserLogin() {
   try {
@@ -1503,6 +1619,10 @@ async function startBrowserLogin() {
       name: form.name,
       mode: 'helper',
     })
+    if (!alive || !addOpen.value) {
+      cancelServerLogin(data.session_id)
+      return
+    }
     loginSession.value = data as BrowserLoginSession
     pairingCode.value = data.pairing_code || ''
     loginStartedAt = Date.now()
@@ -1517,6 +1637,7 @@ async function startBrowserLogin() {
 }
 
 async function pollLogin() {
+  const sessionId = loginSession.value?.session_id
   // 本地截止时间：后端仍报 waiting 也不能让用户永久看着转圈
   const waited = Date.now() - loginStartedAt
   loginWaited.value = `已等待 ${Math.round(waited / 1000)}s / 上限 5 分钟`
@@ -1531,6 +1652,7 @@ async function pollLogin() {
     if (loginSession.value?.session_id) params.set('session_id', loginSession.value.session_id)
     const suffix = params.toString() ? `?${params.toString()}` : ''
     const { data } = await client.get(`/web-accounts/login/poll${suffix}`)
+    if (!alive || !pollTimer || sessionId !== loginSession.value?.session_id) return
     loginSession.value = data as BrowserLoginSession
     if (data.status === 'saved') {
       stopPoll()
@@ -1538,8 +1660,7 @@ async function pollLogin() {
       pairingCode.value = ''
       message.success(`已添加账号：${data.account?.name ?? ''}`)
       await load()
-      if (addCloseTimer) clearTimeout(addCloseTimer)
-      addCloseTimer = setTimeout(() => { addOpen.value = false }, 1200)
+      if (sessionId === loginSession.value?.session_id) scheduleAddClose()
     } else if (data.status === 'failed' || data.status === 'cancelled') {
       stopPoll()
       pollFails = 0
@@ -1549,11 +1670,12 @@ async function pollLogin() {
       pollFails = 0
     }
   } catch (e: any) {
+    if (!alive || !pollTimer || sessionId !== loginSession.value?.session_id) return
     const status = e?.response?.status
     const data = e?.response?.data
     if (status === 404 || status === 409 || status === 410) {
       stopPoll()
-      if (data && typeof data === 'object') loginSession.value = data
+      setLoginTimedOut(data?.message || '登录会话已结束，请重新生成配对码')
       message.error(data?.message || (status === 409 ? '登录结果保存失败' : '登录会话不存在或已过期，请重新打开'))
     } else {
       pollFails += 1
@@ -1694,6 +1816,7 @@ async function saveProxy() {
 // ── 桌面端认证文件上传 ──
 // 解密在后端 src/auth-import.js（排布实测）；前端只触发并展示结果。
 const desktopUploading = ref(false)
+const desktopImportAll = ref(false)
 const desktopImportResult = ref<{ ok: boolean; text: string } | null>(null)
 const desktopAuthFileName = ref('')
 const desktopCookieKeyName = ref('')
@@ -1749,14 +1872,27 @@ async function importDesktopUpload() {
       authContent: desktopAuthContent.value,
       cookieKeyBase64: desktopCookieKeyBase64.value,
       name: form.name,
+      ...(desktopImportAll.value ? { all: true } : {}),
     })
-    desktopImportResult.value = {
-      ok: true,
-      text: `已导入 ${r.cookie_count} 条 cookie（跳过无关域 ${r.skipped_domains} 条）→ 账号「${r.account?.name}」`,
+    if (r?.all) {
+      const errs = (r.results || []).filter((x: any) => !x.ok && x.status !== 'exists')
+      desktopImportResult.value = {
+        ok: r.failed_count === 0,
+        text: `共 ${r.total} 个账号：新增 ${r.created_count}，已存在跳过 ${r.exists_count}，失败 ${r.failed_count}`
+          + (errs.length ? `（${errs.map((x: any) => `${x.name || x.profile_id}: ${x.error}`).join('；')}）` : ''),
+      }
+      if (r.created_count > 0) message.success(`已导入 ${r.created_count} 个账号`)
+      else if (r.failed_count > 0) message.warning('没有新账号导入')
+      else message.info('账号都已存在，无需重复导入')
+    } else {
+      desktopImportResult.value = {
+        ok: true,
+        text: `已导入 ${r.cookie_count} 条 cookie（跳过无关域 ${r.skipped_domains} 条）→ 账号「${r.account?.name}」`,
+      }
+      message.success('导入成功')
     }
-    message.success('上传解析成功')
     await load()
-    setTimeout(() => { addOpen.value = false }, 1200)
+    if (!r.failed_count) scheduleAddClose()
   } catch (e: any) {
     const msg = e?.response?.data?.error || e?.message || '上传解析失败'
     desktopImportResult.value = { ok: false, text: msg }
@@ -1845,6 +1981,10 @@ async function checkinAll() {
     if (fail_count) message.warning(`签到完成：成功 ${ok_count}，失败 ${fail_count}（失败明细见下方）`)
     else message.success(`全部签到成功（${ok_count} 个账号）`)
     await load()
+  } catch (e: any) {
+    // 原来只有 try/finally：批量签到 500/断网时静默失败，按钮不转了、
+    // 页面也没有任何反馈（axios 拦截器不会替业务错误弹 toast）
+    message.error(e?.response?.data?.error || e?.message || '批量签到失败')
   } finally {
     checkingAll.value = false
   }
@@ -1878,19 +2018,25 @@ async function refreshStatus(a: WebAccount) {
   }
 }
 
+// 抽屉详情也有竞态：先开 A 再开 B 时，A 的慢响应晚到会把 B 的抽屉
+// 写成 A 的签到/抽奖数据。与列表 load() 同款领号判废。
+let detailSeq = 0
 async function openDetail(a: WebAccount) {
+  const seq = ++detailSeq
   detailOpen.value = true
   detailLoading.value = true
   detail.value = null
   detailError.value = ''
   try {
     const { data } = await client.get(`/web-accounts/${a.id}/status`)
+    if (seq !== detailSeq) return
     detail.value = data
     detailError.value = ''
   } catch (e: any) {
+    if (seq !== detailSeq) return
     detailError.value = e?.response?.data?.error || e?.message || '读取详情失败'
   } finally {
-    detailLoading.value = false
+    if (seq === detailSeq) detailLoading.value = false
   }
 }
 
@@ -1900,6 +2046,10 @@ async function openDetail(a: WebAccount) {
 // /login-url（无账号时 502/空数据），纯属多余请求。
 const isDirectView = () => isTw.value || isQw.value || isQd.value || isWb.value
 
+onBeforeUnmount(() => {
+  alive = false
+  cancelAddDialog()
+})
 onMounted(async () => {
   if (isDirectView()) return
   await Promise.all([load(), loadLoginInfo()])

@@ -62,8 +62,8 @@ Claude Code ──── Anthropic ────────┼──→ DuMate2A
 解压后只需要 Node.js 18+，不需要安装 pnpm 或重新构建前端：
 
 ```bash
-unzip dumate2api-v2.3.0.zip && cd dumate2api-v2.3.0
-sha256sum -c dumate2api-v2.3.0.zip.sha256
+sha256sum -c dumate2api-v2.4.0.zip.sha256
+unzip dumate2api-v2.4.0.zip && cd dumate2api-v2.4.0
 ./start.sh              # macOS / Linux（Windows 双击 start.bat）
 ```
 
@@ -225,6 +225,8 @@ DUMATE_GATEWAY_PORT=9080
 
 `.cookie-key` 是隐藏文件，可在资源管理器开启“显示隐藏的项目”，或按 `Win+R` 输入 `%APPDATA%\qianfan-desktop-app` 直接打开目录。服务端解密后只保存可用的登录 Cookie，原始上传文件不会落盘。
 
+默认导入当前激活的个人账号。勾选“导入客户端已登录的全部账号”后，同一份文件中的多个账号会分别导入，已存在的账号会跳过。
+
 账号上游仍共用 `DUMATE_PROXY`。如果容器访问百度接口需要代理，请在 `.env` 中配置容器内可达的代理地址：
 
 ```dotenv
@@ -359,7 +361,8 @@ export ANTHROPIC_MODEL='model-text'
 | `GET /v1/models`、`GET /health`、`GET /v1/usage` | 模型列表 / 健康检查 / Key 用量 |
 | `POST /v1/images/generations`、`/v1/audio/speech`、`/v1/videos/generations` | 搭子生图 / TTS / 视频 |
 | `POST /v1/search/web`、`/v1/search/images`、`/v1/voice/polish`、`/v1/files/upload` | 千问搜索 / 图搜 / 语音润色 / 附件上传 |
-| `POST /v1/search/agenttool`、`/v1/webfetch`、`/v1/embeddings`、`/v1/audio/transcriptions` | WorkBuddy 工具面 |
+| `POST /v1/search/agenttool`、`/v1/webfetch`、`/v1/embeddings` | WorkBuddy 工具面 |
+| `POST /v1/audio/transcriptions` | 语音转写，`model=dumate-asr` 使用搭子，默认使用 WorkBuddy |
 
 管理端「媒体与搜索」页提供免 Key 试调入口（与聊天测试台同定位，消耗真实额度）。
 
@@ -492,7 +495,7 @@ start-dev.bat
 
 ```bash
 pnpm test                                 # 单测：test/*.test.js + test/unit/*.test.js
-pnpm verify                               # 全量回归聚合器：单测 + 全部离线 verify 脚本，全绿才算过
+pnpm verify                               # 全量回归聚合器：unit + 顶层 test/*.test.js + 全部离线 verify 脚本，全绿才算过
 node test/run-all.js --only qoder         # 只跑名字含 qoder 的 verify 脚本
 node test/run-all.js --live               # 追加需要运行中服务的用例
 pnpm test:smoke                           # 旧 smoke 断言（需网关在线，默认打 9080）
@@ -510,7 +513,7 @@ node test/verify-stream-error-termination.js  # 直连通道失败不能让网�
 node test/probe-oai.js / probe-anth.js    # 原始 SSE 探针（需网关在线），区分「网关翻译错」和「上游返回错」
 ```
 
-> `npm test` / `npm run test:smoke` 同样可用。全量跑偶有因并发负载/环境串扰失败的，**单跑复核——单跑绿就不是回归**。
+> `npm test` / `npm run test:smoke` 同样可用。PR 与 `main`/`develop` 推送由 `.github/workflows/ci.yml` 自动跑同一套离线回归（UTC + Asia/Shanghai 双时区）。全量跑偶有因并发负载/环境串扰失败的，**单跑复核——单跑绿就不是回归**。
 
 ## 发行
 

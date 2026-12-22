@@ -101,6 +101,7 @@ Windows 的 `start-dev.bat` 同时启动公开入口 `9080` 和内部模型网�
 | 9080 | 管理端 + 数据面代理 | **唯一公开端口**；管理页面与模型 API 共用 |
 | 18081 | 内部模型网关 | 容器内或本机回环监听，不对外发布 |
 | 8980 | DuMate 上游后端 | 历史桌面链路内部端口，不属于公开入口 |
+| 9084 | 网页凭证网关（遗留） | 多账号轮换跑模型（按需启动；主网关 9080 已默认可跑同链路） |
 
 ---
 
@@ -126,7 +127,7 @@ Windows 的 `start-dev.bat` 同时启动公开入口 `9080` 和内部模型网�
 
 - **远程浏览器（免下载，推荐）**：管理端「账号管理 → 添加账号 → 远程浏览器（免下载）」→ 点击「启动远程浏览器登录」。服务端（Docker 镜像已内置 Chromium 与中文字体）会在后台拉起真实浏览器并把实时画面传回管理页面，直接在弹窗里扫码或输入手机号/验证码登录即可，无需在本机下载脚本或安装插件。
 - **浏览器登录助手**：管理端「账号管理 → 添加账号 → 浏览器登录助手」→ 下载并解压 ZIP → 在管理页生成 15 分钟有效的一次性配对码 → 运行 `start-login-helper.cmd` → 输入管理端地址和配对码 → 在打开的本机 Chrome/Edge 中完成百度登录。助手在本机读取 Cookie 后提交给管理端。
-- **认证文件上传**：先在 [DuMate 桌面客户端](https://cloud.baidu.com/doc/Dumate/index.html)登录，再上传 `%APPDATA%\qianfan-desktop-app\auth.json` 和 `%APPDATA%\qianfan-desktop-app\.cookie-key`。Docker/远程部署读不到用户电脑的本地文件，因此必须由浏览器上传；服务端解密后只保存可用 Cookie，不保存原始文件。
+- **认证文件上传**：先在 [DuMate 桌面客户端](https://cloud.baidu.com/doc/Dumate/index.html)登录，再上传 `%APPDATA%\qianfan-desktop-app\auth.json` 和 `%APPDATA%\qianfan-desktop-app\.cookie-key`。Docker/远程部署读不到用户电脑的本地文件，因此必须由浏览器上传；服务端解密后只保存可用 Cookie，不保存原始文件。默认导入当前激活账号，勾选「导入客户端已登录的全部账号」可批量导入。重复账号优先按 UID 识别。
 - **手动粘贴**：前几种方式不可用时的兜底。需使用「百度账号」登录后进入 `console.bce.baidu.com`，从 F12「网络 → 请求标头」复制完整 `Cookie:`（不要在控制台用 `document.cookie`，会漏掉 `HttpOnly` 的 `BDUSS`）。
 
 **千问办公 / TRAE Work / Qoder**（均为 OAuth 自取，不需要客户端）：
