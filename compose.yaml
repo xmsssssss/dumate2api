@@ -8,7 +8,7 @@ services:
         PNPM_VERSION: "${DUMATE_PNPM_VERSION:-10}"
         DEBIAN_MIRROR: "${DUMATE_DEBIAN_MIRROR:-http://repo.huaweicloud.com/debian}"
         DEBIAN_SECURITY_MIRROR: "${DUMATE_DEBIAN_SECURITY_MIRROR:-http://repo.huaweicloud.com/debian-security}"
-    image: ${DUMATE_IMAGE:-dumate2api:local}
+    image: ${DUMATE_IMAGE:-ghcr.io/xmsssssss/dumate2api:latest}
     restart: unless-stopped
     ports:
       - "${DUMATE_BIND_ADDR:-127.0.0.1}:${DUMATE_GATEWAY_PORT:-9080}:9080"

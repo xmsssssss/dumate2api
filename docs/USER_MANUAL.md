@@ -63,13 +63,14 @@ macOS / Linux 使用 `./start.sh`。发行包不包含 `data/`，账号、密钥
 
 ### 2.3 Docker 启动（推荐）
 
-```powershell
-Copy-Item .env.example .env
-docker compose up -d --build
+Linux 默认使用 GitHub Actions 预构建的 AMD64 / ARM64 镜像。已有部署请保留原来的项目目录、数据挂载和 `.env`，将旧的 `DUMATE_IMAGE=dumate2api:local` 改为 `DUMATE_IMAGE=ghcr.io/xmsssssss/dumate2api:latest`。首次部署和日常更新都在项目目录执行：
+
+```bash
+docker compose pull && docker compose up -d --no-build --pull never
 docker compose logs -f dumate2api
 ```
 
-国内网络默认使用 DaoCloud Node 基础镜像、npmmirror 依赖源和华为云 Debian 源。需要切换镜像时，在 `.env` 中设置 `DUMATE_NODE_IMAGE`、`DUMATE_NPM_REGISTRY`、`DUMATE_DEBIAN_MIRROR` 与 `DUMATE_DEBIAN_SECURITY_MIRROR`，然后重新执行 `docker compose up -d --build`。
+需要固定版本时，用 `sha-<完整的 40 位提交号>` 替换 `latest`，再执行上面的命令。本地源码构建仍可设置 `DUMATE_IMAGE=dumate2api:local` 并运行 `docker compose up -d --build`，构建源配置见 [README](../README.md#docker-部署)。
 
 管理页面、管理 API 和模型 API 共用唯一公开端口 `9080`。远程服务器可在 `.env` 中设置：
 

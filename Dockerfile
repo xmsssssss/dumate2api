@@ -1,5 +1,7 @@
 ARG NODE_IMAGE=docker.m.daocloud.io/library/node:24-bookworm-slim
-FROM ${NODE_IMAGE} AS build
+# web/dist and the sole production dependency (playwright-core) are portable JS.
+# Compile once on the runner. Keep Chromium and all OS packages target-native.
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS build
 
 ARG NPM_REGISTRY=https://registry.npmmirror.com
 ARG PNPM_VERSION=10

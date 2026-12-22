@@ -115,13 +115,28 @@ pnpm cli "问题"            # CLI 单次问答；不带参数进交互式 REPL
 
 ## Docker 部署
 
-推荐使用 Docker Compose。镜像会在构建阶段生成管理端前端，并在同一个容器中启动管理端与内部模型网关。
+### Linux 拉取预构建镜像（推荐）
 
-```powershell
-Copy-Item .env.example .env
-docker compose up -d --build
+GitHub Actions 在 `main` 推送后运行两组 CI，全部通过后发布 Linux AMD64 和 ARM64 镜像。也可在 Actions 的 `ci` 页面选择 `main` 手动运行。管理端、模型网关、前端、Chromium 和登录助手都在镜像中。
+
+在原项目目录操作，保留原有 `.env` 和 `data/`。首次使用新版 Compose 时，若旧 `.env` 指向 `dumate2api:local`，只需改这一行：
+
+```dotenv
+DUMATE_IMAGE=ghcr.io/xmsssssss/dumate2api:latest
+```
+
+全新部署可直接使用仓库的 `compose.yaml`，需要自定义配置时再复制 `.env.example`。首次启动与后续更新使用同一组命令：
+
+```bash
+docker compose pull && docker compose up -d --no-build --pull never
 docker compose ps
 ```
+
+拉取失败时，以上命令会保留运行中的容器。回退时将 `DUMATE_IMAGE` 末尾的 `latest` 改为 `sha-<完整的 40 位提交号>` 并重新执行更新命令。只有成功发布过镜像的提交才可用。
+
+### 本地构建（可选）
+
+需要部署本地源码时，在 `.env` 中设置 `DUMATE_IMAGE=dumate2api:local`，执行 `docker compose up -d --build`。下面的镜像源和依赖源设置仅用于本地构建。
 
 默认构建配置已经针对国内网络做了加速：Node 基础镜像走 DaoCloud 镜像，npm/pnpm 使用 npmmirror，Debian apt 使用华为云 HTTP 镜像，并启用下载重试。HTTP 只用于软件索引和下载，安装包仍由 Debian 的 GPG 签名校验；这样在运行时镜像尚未安装 CA 证书时也能完成首次更新。依赖安装层和 apt 包缓存会被复用，后续只改业务代码不会重新下载 Chromium 和前端依赖。
 
@@ -166,7 +181,7 @@ docker compose down
 
 ### 自定义端口与数据目录
 
-默认配置可直接运行。需要修改端口、监听地址或数据目录时，创建本地 `.env`：
+默认配置可直接运行。需要修改端口、监听地址或数据目录时，编辑现有 `.env`。仅首次创建时执行：
 
 ```powershell
 Copy-Item .env.example .env
@@ -175,7 +190,7 @@ Copy-Item .env.example .env
 编辑 `.env` 后重新启动：
 
 ```powershell
-docker compose up -d
+docker compose up -d --no-build --pull never
 ```
 
 常用 Compose 变量：
@@ -185,7 +200,7 @@ docker compose up -d
 | `DUMATE_BIND_ADDR` | `127.0.0.1` | 唯一公开端口的宿主机监听地址 |
 | `DUMATE_GATEWAY_PORT` | `9080` | 唯一公开端口的宿主机端口 |
 | `DUMATE_DATA_DIR` | `./data` | 账号、密钥、日志和管理状态的持久化目录 |
-| `DUMATE_IMAGE` | `dumate2api:local` | Compose 使用的镜像名 |
+| `DUMATE_IMAGE` | `ghcr.io/xmsssssss/dumate2api:latest` | Compose 使用的镜像名，本地构建可设为 `dumate2api:local` |
 | `DUMATE_NODE_IMAGE` | `docker.m.daocloud.io/library/node:24-bookworm-slim` | 构建使用的基础镜像；无法访问国内镜像时可改回 `node:24-bookworm-slim` |
 | `DUMATE_NPM_REGISTRY` | `https://registry.npmmirror.com` | pnpm 依赖源 |
 | `DUMATE_PNPM_VERSION` | `10` | 构建阶段使用的 pnpm 版本 |
@@ -233,10 +248,10 @@ DUMATE_GATEWAY_PORT=9080
 DUMATE_PROXY=http://172.17.0.1:7897
 ```
 
-容器里的 `127.0.0.1` 指容器自身，不能直接访问宿主机代理。Linux 可用 Docker 网桥地址（常见为 `172.17.0.1`）或宿主机内网地址；macOS / Windows 可使用 `host.docker.internal`。修改后必须重建并重启容器：
+容器里的 `127.0.0.1` 指容器自身，不能直接访问宿主机代理。Linux 可用 Docker 网桥地址（常见为 `172.17.0.1`）或宿主机内网地址；macOS / Windows 可使用 `host.docker.internal`。修改代理后，使用现有镜像重新创建容器：
 
 ```powershell
-docker compose up -d --build
+docker compose up -d --no-build --pull never
 docker compose logs -f dumate2api
 ```
 
@@ -246,7 +261,7 @@ docker compose logs -f dumate2api
 - `ECONNREFUSED`：代理地址不可达，或代理端口写错。
 - `ETIMEDOUT` / `ECONNRESET`：容器到代理的网络超时，或被代理主动断开。
 
-只重启旧容器不会更新镜像或登录助手下载包；拉取新代码后要使用 `docker compose up -d --build`。
+只重启旧容器不会更新镜像或登录助手下载包。请按上面的预构建镜像更新步骤操作。
 
 ## 首次登录与 API Key
 
