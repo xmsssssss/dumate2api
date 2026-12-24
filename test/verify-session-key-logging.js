@@ -49,8 +49,11 @@ function spawnGateway({ port, backendPort, dataDir }) {
     process.env.DUMATE_REQUIRE_KEY = '1';
     process.env.DUMATE2API_KEY = ${JSON.stringify(TEST_KEY)};
     process.env.DUMATE_ADMIN_DATA = ${JSON.stringify(dataDir)};
+    process.env.DUMATE_POOL_STATE = path.join(process.env.DUMATE_ADMIN_DATA, 'pool-state.json');
     process.env.DUMATE_DUMATE_SOURCE = 'auto';
     process.env.DUMATE_UPSTREAM_PORT = ${JSON.stringify(String(backendPort))};
+    // 仅在测试子进程固定发现结果，避免扫描宿主机；仍由网关探活并转发。
+    require(path.join(${JSON.stringify(ROOT)}, 'src', 'discovery.js')).discoverPort = async () => ${backendPort};
     require(path.join(${JSON.stringify(ROOT)}, 'src', 'server.js'));
   `;
   const child = spawn(process.execPath, ['-e', src], { cwd: ROOT });

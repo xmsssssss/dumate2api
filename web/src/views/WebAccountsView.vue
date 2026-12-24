@@ -871,6 +871,7 @@
 </template>
 
 <script setup lang="ts">
+import { errText } from '@/utils/errText'
 import { tableSize } from '@/stores/table'
 import TableDensitySwitch from '@/components/TableDensitySwitch.vue'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -1135,7 +1136,7 @@ async function load() {
     loadError.value = ''
   } catch (e: any) {
     if (seq !== loadSeq) return
-    loadError.value = e?.response?.data?.error || '读取账号列表失败——点「刷新」重试'
+    loadError.value = errText(e, '读取账号列表失败——点「刷新」重试')
     quietError(message.error, 'web-accounts', loadError.value)
   } finally {
     if (seq === loadSeq) loading.value = false
@@ -1150,7 +1151,7 @@ async function load() {
     }
   } catch (e: any) {
     // 不能把「读不到」渲染成「网关未启动」——那是凭空断言一个运行状态
-    if (seq === loadSeq) poolErr.value = e?.response?.data?.error || e?.message || '读取失败'
+    if (seq === loadSeq) poolErr.value = errText(e, '读取失败')
   }
   if (seq === loadSeq) await loadTasks()
 }
@@ -1169,7 +1170,7 @@ async function loadTasks() {
   } catch (e: any) {
     if (seq !== tasksSeq) return
     // 失败必须留痕：刷新按钮的成功提示不能盖过一次真实失败
-    tasksErr.value = e?.response?.data?.error || e?.message || '读取任务状态失败'
+    tasksErr.value = errText(e, '读取任务状态失败')
   }
   try {
     const { data: sc } = await client.get('/web-accounts/tasks/schedule')
@@ -1180,6 +1181,8 @@ async function loadTasks() {
 }
 
 async function toggleSchedule(v: boolean) {
+  if (readonly.value) return
+  if (schedSaving.value) return
   schedSaving.value = true
   try {
     const { data } = await client.post('/web-accounts/tasks/schedule', {
@@ -1189,7 +1192,7 @@ async function toggleSchedule(v: boolean) {
     sched.value = data
     message.success(v ? `已开启，间隔 ${data.minutes} 分钟` : '已关闭')
   } catch (e: any) {
-    message.error(e?.response?.data?.error || '设置失败')
+    message.error(errText(e, '设置失败'))
   } finally {
     schedSaving.value = false
   }
@@ -1207,6 +1210,7 @@ function notAutoReason(t: any) {
 // 只重新拉取任务状态，不执行任何动作。
 // 与「跑任务」区分开：想看最新状态时不该被迫触发一次任务执行。
 async function refreshTasks() {
+  if (loadingTasks.value) return
   loadingTasks.value = true
   try {
     await loadTasks()
@@ -1218,6 +1222,8 @@ async function refreshTasks() {
 }
 
 async function runTasks() {
+  if (readonly.value) return
+  if (runningTasks.value) return
   runningTasks.value = true
   lastRun.value = ''
   try {
@@ -1254,13 +1260,15 @@ async function runTasks() {
     // 用户切过去时会重新拉取，不必在本页维护第二份。
     await loadTasks()
   } catch (e: any) {
-    message.error(e?.response?.data?.error || '跑任务失败')
+    message.error(errText(e, '跑任务失败'))
   } finally {
     runningTasks.value = false
   }
 }
 
 async function drawAll() {
+  if (readonly.value) return
+  if (drawing.value) return
   drawing.value = true
   lastRun.value = ''
   try {
@@ -1279,7 +1287,7 @@ async function drawAll() {
     }
     await loadTasks()
   } catch (e: any) {
-    message.error(e?.response?.data?.error || '抽奖失败')
+    message.error(errText(e, '抽奖失败'))
   } finally {
     drawing.value = false
   }
@@ -1300,20 +1308,22 @@ async function checkRateLimit(a: PoolAccount) {
       message.success(`「${a.name ?? a.id}」上游未报告模型降级；本仓池${data.cooling ? '软冷却中' : '正常'}`)
     }
   } catch (e: any) {
-    message.error(e?.response?.data?.error || '限流诊断失败')
+    message.error(errText(e, '限流诊断失败'))
   } finally {
     rateChecking[a.id] = false
   }
 }
 
 async function probeModel(a: PoolAccount) {
+  if (readonly.value) return
+  if (probing[a.id]) return
   probing[a.id] = true
   try {
     const { data } = await client.post(`/web-accounts/${a.id}/probe-model`)
     if (data.ok) message.success(`${a.name} 可以跑模型（${data.model}）`)
     else message.error(`${a.name} 调用失败：${data.error}`)
   } catch (e: any) {
-    message.error(e?.response?.data?.error || '探测失败')
+    message.error(errText(e, '探测失败'))
   } finally {
     probing[a.id] = false
   }
@@ -1335,12 +1345,13 @@ async function loadLoginInfo() {
     helperDownloadUrl.value = ''
     loginUrl.value = ''
     loginSteps.value = []
-    loginInfoErr.value = e?.response?.data?.error || e?.message || '登录器状态读取失败'
+    loginInfoErr.value = errText(e, '浏览器登录器状态读取失败')
     if (!addOpen.value) addMode.value = 'manual'
   }
 }
 
 function openAdd() {
+  if (readonly.value) return
   form.name = ''
   form.cookie = ''
   verifyResult.value = null
@@ -1416,7 +1427,7 @@ function stopRemoteStream() {
 }
 
 async function startRemoteBrowser() {
-  if (remoteStarting.value) return
+  if (readonly.value || remoteStarting.value) return
   remoteStarting.value = true
   stopRemoteStream()
   remoteFrameUrl.value = ''
@@ -1474,7 +1485,7 @@ async function startRemoteBrowser() {
       }
     }
   } catch (e: any) {
-    message.error(e?.response?.data?.error || e?.message || '启动远程浏览器失败')
+    message.error(errText(e, '启动远程浏览器失败'))
   } finally {
     remoteStarting.value = false
   }
@@ -1614,6 +1625,8 @@ function scheduleAddClose() {
 }
 
 async function startBrowserLogin() {
+  if (readonly.value) return
+  if (loginSession.value?.status === 'waiting') return
   try {
     const { data } = await client.post('/web-accounts/login/start', {
       name: form.name,
@@ -1632,7 +1645,7 @@ async function startBrowserLogin() {
     pollFails = 0
     pollTimer = setInterval(pollLogin, 1200)
   } catch (e: any) {
-    message.error(e?.response?.data?.error || '无法生成配对码')
+    message.error(errText(e, '无法生成配对码'))
   }
 }
 
@@ -1682,13 +1695,14 @@ async function pollLogin() {
       if (pollFails >= 3) {
         stopPoll()
         setLoginTimedOut('轮询登录状态失败，请重新生成配对码')
-        message.error(e?.response?.data?.error || '轮询登录状态失败，已停止（可重新点「浏览器登录」）')
+        message.error(errText(e, '轮询登录状态失败，请重新生成配对码'))
       }
     }
   }
 }
 
 async function cancelBrowserLogin() {
+  if (readonly.value) return
   if (canceling.value) return
   canceling.value = true
   try {
@@ -1702,7 +1716,7 @@ async function cancelBrowserLogin() {
   } catch (e: any) {
     // 取消失败时把轮询接回来并保留会话：否则弹窗卡在「等待登录中」，
     // 唯一出路是关掉重开
-    message.error(e?.response?.data?.error || e?.message || '取消失败')
+    message.error(errText(e, '取消失败'))
     if (loginSession.value?.status === 'waiting') {
       stopPoll()
       pollTimer = setInterval(pollLogin, 1500)
@@ -1713,6 +1727,8 @@ async function cancelBrowserLogin() {
 }
 
 async function saveManual() {
+  if (readonly.value) return
+  if (saving.value) return
   if (!form.cookie.trim()) {
     message.error('请粘贴 Cookie')
     return
@@ -1735,8 +1751,9 @@ async function saveManual() {
     await load()
   } catch (e: any) {
     const err = e?.response?.data
-    verifyResult.value = { ok: false, error: err?.error || e.message }
-    message.error(err?.error || '添加失败')
+    const msg = err?.error || errText(e, '添加失败')
+    verifyResult.value = { ok: false, error: msg }
+    message.error(msg)
   } finally {
     saving.value = false
   }
@@ -1765,7 +1782,7 @@ function openRedeemModal(record: any) {
 }
 
 async function submitRedeemInvite() {
-  if (!redeemTarget.value || redeemSaving.value) return
+  if (readonly.value || !redeemTarget.value || redeemSaving.value) return
   const code = redeemCode.value.trim()
   if (!code) {
     redeemError.value = '请输入邀请码'
@@ -1782,7 +1799,7 @@ async function submitRedeemInvite() {
     redeemOpen.value = false
     await load()
   } catch (e: any) {
-    const msg = e?.response?.data?.error || e?.message || '兑换失败'
+    const msg = errText(e, '兑换失败')
     redeemError.value = msg
     message.error(msg)
   } finally {
@@ -1797,6 +1814,8 @@ function openProxy(a: WebAccount) {
 }
 
 async function saveProxy() {
+  if (readonly.value) return
+  if (proxySaving.value) return
   if (!proxyTarget.value) return
   proxySaving.value = true
   try {
@@ -1807,7 +1826,7 @@ async function saveProxy() {
     proxyOpen.value = false
     await load()
   } catch (e: any) {
-    message.error(e?.response?.data?.error || '保存失败')
+    message.error(errText(e, '保存失败'))
   } finally {
     proxySaving.value = false
   }
@@ -1838,7 +1857,7 @@ async function pickDesktopAuth(file: File) {
     desktopImportResult.value = null
   } catch (e: any) {
     clearDesktopUpload()
-    message.error(e?.message || '读取 auth.json 失败')
+    message.error(errText(e, '读取 auth.json 失败'))
   }
   return false
 }
@@ -1855,12 +1874,13 @@ async function pickDesktopCookieKey(file: File) {
   } catch (e: any) {
     desktopCookieKeyBase64.value = ''
     desktopCookieKeyName.value = ''
-    message.error(e?.message || '读取 .cookie-key 失败')
+    message.error(errText(e, '读取 .cookie-key 失败'))
   }
   return false
 }
 
 async function importDesktopUpload() {
+  if (readonly.value || desktopUploading.value) return
   if (!desktopAuthContent.value || !desktopCookieKeyBase64.value) {
     message.error('请先选择 auth.json 和 .cookie-key')
     return
@@ -1894,7 +1914,7 @@ async function importDesktopUpload() {
     await load()
     if (!r.failed_count) scheduleAddClose()
   } catch (e: any) {
-    const msg = e?.response?.data?.error || e?.message || '上传解析失败'
+    const msg = errText(e, '上传解析失败')
     desktopImportResult.value = { ok: false, text: msg }
     message.error(msg)
   } finally {
@@ -1904,6 +1924,7 @@ async function importDesktopUpload() {
 }
 
 async function toggle(a: WebAccount, v: boolean) {
+  if (readonly.value) return
   if (toggling[a.id]) return
   toggling[a.id] = true
   try {
@@ -1913,7 +1934,7 @@ async function toggle(a: WebAccount, v: boolean) {
   } catch (e: any) {
     // 失败必须回滚开关：它停在用户点的位置就与服务端不一致了，
     // 而界面毫无提示会被读成「已经生效」
-    message.error(e?.response?.data?.error || e?.message || '切换失败')
+    message.error(errText(e, '切换失败'))
     await load()
   } finally {
     toggling[a.id] = false
@@ -1921,16 +1942,23 @@ async function toggle(a: WebAccount, v: boolean) {
 }
 
 async function remove(a: WebAccount) {
+  if (readonly.value) return
+  if (busy[a.id]) return
+  busy[a.id] = true
   try {
     await client.delete(`/web-accounts/${a.id}`)
     message.success('已移入回收站（30 天内可恢复）')
     await load()
   } catch (e: any) {
-    message.error(e?.response?.data?.error || e?.message || '删除失败')
+    message.error(errText(e, '删除失败'))
+  } finally {
+    busy[a.id] = false
   }
 }
 
 async function checkin(a: WebAccount) {
+  if (readonly.value) return
+  if (busy[a.id]) return
   busy[a.id] = true
   try {
     const { data } = await client.post(`/web-accounts/${a.id}/checkin`)
@@ -1939,13 +1967,14 @@ async function checkin(a: WebAccount) {
     await load()
   } catch (e: any) {
     // 网络断/接口 500 也要有回执，不能只在按钮转圈结束后什么都没发生
-    message.error(`${a.name} 签到失败：${e?.response?.data?.error || e?.message || '请求失败'}`)
+    message.error(`${a.name} 签到失败：${errText(e, '请求失败')}`)
   } finally {
     busy[a.id] = false
   }
 }
 
 async function claimExperience(a: WebAccount) {
+  if (readonly.value || busy[a.id]) return
   busy[a.id] = true
   try {
     const { data } = await client.post(`/web-accounts/${a.id}/claim-experience`)
@@ -1957,13 +1986,15 @@ async function claimExperience(a: WebAccount) {
       message.warning(`${a.name}：${data.error || '不符合领取条件'}`)
     }
   } catch (e: any) {
-    message.error(e?.response?.data?.error || '领取失败')
+    message.error(errText(e, '领取失败'))
   } finally {
     busy[a.id] = false
   }
 }
 
 async function checkinAll() {
+  if (readonly.value) return
+  if (checkingAll.value) return
   checkingAll.value = true
   try {
     const { data } = await client.post('/web-accounts/checkin-all')
@@ -1984,13 +2015,15 @@ async function checkinAll() {
   } catch (e: any) {
     // 原来只有 try/finally：批量签到 500/断网时静默失败，按钮不转了、
     // 页面也没有任何反馈（axios 拦截器不会替业务错误弹 toast）
-    message.error(e?.response?.data?.error || e?.message || '批量签到失败')
+    message.error(errText(e, '批量签到失败'))
   } finally {
     checkingAll.value = false
   }
 }
 
 async function draw(a: WebAccount) {
+  if (readonly.value) return
+  if (busy[a.id]) return
   busy[a.id] = true
   try {
     const { data } = await client.post(`/web-accounts/${a.id}/draw`, { times: 1 })
@@ -1999,20 +2032,21 @@ async function draw(a: WebAccount) {
     else message.error(r?.error || '抽奖失败')
     await load()
   } catch (e: any) {
-    message.error(`抽奖失败：${e?.response?.data?.error || e?.message || '请求失败'}`)
+    message.error(`抽奖失败：${errText(e, '请求失败')}`)
   } finally {
     busy[a.id] = false
   }
 }
 
 async function refreshStatus(a: WebAccount) {
+  if (busy[a.id]) return
   busy[a.id] = true
   try {
     await client.get(`/web-accounts/${a.id}/status`)
     message.success('已刷新')
     await load()
   } catch (e: any) {
-    message.error(`刷新失败：${e?.response?.data?.error || e?.message || '请求失败'}`)
+    message.error(`刷新失败：${errText(e, '请求失败')}`)
   } finally {
     busy[a.id] = false
   }
@@ -2034,7 +2068,7 @@ async function openDetail(a: WebAccount) {
     detailError.value = ''
   } catch (e: any) {
     if (seq !== detailSeq) return
-    detailError.value = e?.response?.data?.error || e?.message || '读取详情失败'
+    detailError.value = errText(e, '读取详情失败')
   } finally {
     if (seq === detailSeq) detailLoading.value = false
   }

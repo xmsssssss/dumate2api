@@ -62,8 +62,8 @@ Claude Code ──── Anthropic ────────┼──→ DuMate2A
 解压后只需要 Node.js 18+，不需要安装 pnpm 或重新构建前端：
 
 ```bash
-sha256sum -c dumate2api-v2.4.0.zip.sha256
-unzip dumate2api-v2.4.0.zip && cd dumate2api-v2.4.0
+sha256sum -c dumate2api-v2.5.0.zip.sha256
+unzip dumate2api-v2.5.0.zip && cd dumate2api-v2.5.0
 ./start.sh              # macOS / Linux（Windows 双击 start.bat）
 ```
 

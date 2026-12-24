@@ -65,6 +65,27 @@ test('桌面清单路由名在云端链路原样透传（不静默换模型）',
   assert.strictEqual(modelmap.toCloudModel('not-in-any-list'), 'model-text');
 });
 
+test('云端模型名随上传清单即时更新，并保留内置路由', (t) => {
+  const catalog = require('../../src/dumate-catalog');
+  assert.strictEqual(path.dirname(catalog.filePath()), TMP);
+  t.after(() => {
+    fs.rmSync(catalog.filePath(), { force: true });
+    catalog.resetCache();
+  });
+  const upload = (id) => catalog.importFromConfig(JSON.stringify({
+    provider: { QianfanPersonalQuota: { models: {
+      [id]: { limit: { context: 4096, output: 1024 }, modalities: { input: ['text'] } },
+    } } },
+  }));
+  assert.strictEqual(modelmap.toCloudModel('upload-first'), 'model-text');
+  upload('upload-first');
+  assert.strictEqual(modelmap.toCloudModel('upload-first'), 'upload-first');
+  upload('upload-next');
+  assert.strictEqual(modelmap.toCloudModel('upload-next'), 'upload-next');
+  assert.strictEqual(modelmap.toCloudModel('upload-first'), 'model-text');
+  assert.strictEqual(modelmap.toCloudModel('kimi-k3'), 'kimi-k3');
+});
+
 test('空值回落 fallback；model-artifact-validate 不映射（云端无对应物）', () => {
   assert.strictEqual(modelmap.toCloudModel(''), 'model-text');
   assert.strictEqual(modelmap.toCloudModel(null), 'model-text');
